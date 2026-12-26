@@ -46,15 +46,25 @@ export async function parsePlanFile(file: File): Promise<LoadedPlanResult> {
   return { plan, source: 'file' };
 }
 
-export async function loadGameConfig(): Promise<GameConfig> {
+export interface LoadedGameConfigResult {
+  config: GameConfig;
+  fromServer: boolean;
+}
+
+export async function loadGameConfigResult(): Promise<LoadedGameConfigResult> {
   try {
     const res = await fetch('/api/game-config', { cache: 'no-store' });
-    if (!res.ok) return createDefaultGameConfig();
+    if (!res.ok) return { config: createDefaultGameConfig(), fromServer: false };
     const raw: unknown = await res.json();
-    return parseGameConfig(raw);
+    return { config: parseGameConfig(raw), fromServer: true };
   } catch {
-    return createDefaultGameConfig();
+    return { config: createDefaultGameConfig(), fromServer: false };
   }
+}
+
+export async function loadGameConfig(): Promise<GameConfig> {
+  const { config } = await loadGameConfigResult();
+  return config;
 }
 
 export async function saveGameConfig(config: GameConfig): Promise<boolean> {

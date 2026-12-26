@@ -7,12 +7,12 @@ import { ensureZodJitless } from './contracts/zodBootstrap.ts';
 import type { GameConfig, SpawnPreference } from './contracts/gameConfigSchema.ts';
 import type { GameModeId } from './modes/IGameMode.ts';
 import {
-  loadGameConfig,
+  loadGameConfigResult,
   loadInitialPlan,
   parsePlanFile,
   saveGameConfig,
 } from './data/planLoader.ts';
-import { mergeHighScores, persistHighScore } from './data/scoreStore.ts';
+import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
 import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
@@ -69,7 +69,10 @@ async function bootstrap(): Promise<void> {
 
   let phase: AppPhase = 'welcome';
   let activeMode: GameModeId = 'visit';
-  let gameConfig: GameConfig = await loadGameConfig();
+  const loadedConfig = await loadGameConfigResult();
+  const gameConfig: GameConfig = loadedConfig.config;
+  let scoresFromServer = loadedConfig.fromServer;
+  gameConfig.highScores = resolveHighScores(gameConfig.highScores, scoresFromServer);
   let playerName = loadSavedPlayerName();
   let advancedFxEnabled = loadAdvancedFxEnabled();
   const soundEngine = new SoundEngine();
@@ -160,7 +163,7 @@ async function bootstrap(): Promise<void> {
       phase = 'welcome';
       activeMode = 'visit';
       engine.stopSession();
-      hud.setWelcomeScores(mergeHighScores(gameConfig.highScores));
+      hud.setWelcomeScores(resolveHighScores(gameConfig.highScores, scoresFromServer));
       hud.showWelcome();
     },
     onReloadPlan: () => {
@@ -201,7 +204,7 @@ async function bootstrap(): Promise<void> {
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
   hud.setAdvancedEffectsState(advancedFxEnabled);
-  hud.setWelcomeScores(mergeHighScores(gameConfig.highScores));
+  hud.setWelcomeScores(gameConfig.highScores);
 
   try {
     const initialPlan = await loadInitialPlan();
@@ -245,13 +248,20 @@ async function bootstrap(): Promise<void> {
           phase = 'victory';
           engine?.pauseForVictory();
           void (async () => {
-            const res = await persistHighScore(gameConfig, {
-              playerName: snapshot.playerName,
-              timeMs: snapshot.elapsedMs,
-              dateIso: new Date().toISOString(),
-              hpRemaining: snapshot.hp,
-              zombiesEliminated: snapshot.zombiesTotal,
-            });
+            const res = await persistHighScore(
+              gameConfig,
+              {
+                playerName: snapshot.playerName,
+                timeMs: snapshot.elapsedMs,
+                dateIso: new Date().toISOString(),
+                hpRemaining: snapshot.hp,
+                zombiesEliminated: snapshot.zombiesTotal,
+              },
+              scoresFromServer
+            );
+            if (res.savedToServer) {
+              scoresFromServer = true;
+            }
             hud.setWelcomeScores(res.scores);
             hud.showVictory(snapshot, res.scores, res.isNewRecord, res.entry.id);
           })();

@@ -110,16 +110,31 @@ export function recordHighScore(
   };
 }
 
-export function mergeHighScores(configScores: readonly HighScoreEntry[]): HighScoreEntry[] {
-  const local = readLocalScores();
-  return sortAndTrimHighScores([...configScores, ...local], HIGH_SCORE_LIMIT);
+export function resolveHighScores(
+  configScores: readonly HighScoreEntry[],
+  serverAuthoritative: boolean
+): HighScoreEntry[] {
+  if (serverAuthoritative) {
+    const authoritative = sortAndTrimHighScores(configScores, HIGH_SCORE_LIMIT);
+    writeLocalScores(authoritative);
+    return authoritative;
+  }
+  return sortAndTrimHighScores([...configScores, ...readLocalScores()], HIGH_SCORE_LIMIT);
+}
+
+export function mergeHighScores(
+  configScores: readonly HighScoreEntry[],
+  serverAuthoritative = true
+): HighScoreEntry[] {
+  return resolveHighScores(configScores, serverAuthoritative);
 }
 
 export async function persistHighScore(
   gameConfig: GameConfig,
-  input: ScoreInput
+  input: ScoreInput,
+  serverAuthoritative = true
 ): Promise<RecordScoreResult & { savedToServer: boolean }> {
-  const baseScores = mergeHighScores(gameConfig.highScores);
+  const baseScores = resolveHighScores(gameConfig.highScores, serverAuthoritative);
   const result = recordHighScore(baseScores, input, HIGH_SCORE_LIMIT);
 
   gameConfig.highScores = result.scores;

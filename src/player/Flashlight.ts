@@ -5,11 +5,11 @@
 // =========================================================================
 import * as THREE from 'three';
 
-const BASE_POS_X = 0.24;
+const BASE_POS_X = -0.27;
 const BASE_POS_Y = -0.21;
 const BASE_POS_Z = -0.42;
-const BASE_ROT_X = 0.05;
-const BASE_ROT_Y = -0.09;
+const BASE_ROT_X = 0.045;
+const BASE_ROT_Y = -0.055;
 
 const SPOT_INTENSITY = 14;
 const SPOT_DISTANCE = 24;
@@ -35,7 +35,7 @@ export class Flashlight {
   private readonly geometries: THREE.BufferGeometry[] = [];
 
   private enabled = true;
-  private swayPhase = 0;
+  private swayPhase = Math.PI;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.camera = camera;
@@ -145,7 +145,7 @@ export class Flashlight {
       SPOT_PENUMBRA,
       SPOT_DECAY
     );
-    this.spotLight.position.set(0.16, -0.14, -0.48);
+    this.spotLight.position.set(-0.22, -0.16, -0.50);
     this.spotLight.castShadow = true;
     this.spotLight.shadow.mapSize.width = 2048;
     this.spotLight.shadow.mapSize.height = 2048;
@@ -195,7 +195,7 @@ export class Flashlight {
       this.swayPhase += safeDt * (isSprinting ? 12.0 : 8.2);
       const ampX = isSprinting ? 0.014 : 0.008;
       const ampY = isSprinting ? 0.018 : 0.010;
-      const targetX = BASE_POS_X + Math.cos(this.swayPhase * 0.5) * ampX;
+      const targetX = BASE_POS_X - Math.cos(this.swayPhase * 0.5) * ampX;
       const targetY = BASE_POS_Y + Math.sin(this.swayPhase) * ampY;
       this.modelGroup.position.x = THREE.MathUtils.lerp(this.modelGroup.position.x, targetX, Math.min(1, safeDt * 12));
       this.modelGroup.position.y = THREE.MathUtils.lerp(this.modelGroup.position.y, targetY, Math.min(1, safeDt * 12));
