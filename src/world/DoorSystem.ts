@@ -945,6 +945,25 @@ export class DoorSystem {
     return this.toggleDoor(target.id);
   }
 
+  public resetAllDoors(): void {
+    const changedStates: DoorStateInfo[] = [];
+    for (const door of this.doors.values()) {
+      const wasChanged = door.isOpen || door.progress !== 0;
+      door.isOpen = false;
+      door.progress = 0;
+      this.applyDoorPose(door);
+      if (wasChanged) {
+        changedStates.push(this.toStateInfo(door));
+      }
+    }
+    this.syncColliders();
+    for (const state of changedStates) {
+      for (const listener of this.listeners) {
+        listener(state);
+      }
+    }
+  }
+
   public getDoorStates(): DoorStateInfo[] {
     return Array.from(this.doors.values()).map((d) => this.toStateInfo(d));
   }

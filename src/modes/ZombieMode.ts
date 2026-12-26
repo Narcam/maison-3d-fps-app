@@ -12,6 +12,7 @@ import { PlayerHealth, PLAYER_MAX_HP } from '../ai/PlayerHealth.ts';
 import { BloodEffect } from '../combat/BloodEffect.ts';
 import { WeaponSystem } from '../combat/WeaponSystem.ts';
 import { WeaponPickups } from '../combat/WeaponPickups.ts';
+import { MedkitPickup } from '../combat/MedkitPickup.ts';
 
 export class ZombieMode implements IGameMode {
   public readonly id = 'zombie' as const;
@@ -25,12 +26,14 @@ export class ZombieMode implements IGameMode {
   private bloodEffect: BloodEffect | null = null;
   private weaponSystem: WeaponSystem | null = null;
   private weaponPickups: WeaponPickups | null = null;
+  private medkitPickup: MedkitPickup | null = null;
   private elapsedSec = 0;
   private hudEmitAccum = 0;
   private victoryTriggered = false;
 
   public onEnter(ctx: GameModeContext): void {
     this.cleanup(ctx);
+    ctx.doorSystem.resetAllDoors();
     ctx.world.applyNightLighting();
 
     this.health.reset();
@@ -51,6 +54,13 @@ export class ZombieMode implements IGameMode {
       x: playerPos.x,
       z: playerPos.z,
     });
+
+    this.medkitPickup = new MedkitPickup(
+      ctx.scene,
+      this.navGrid,
+      { x: playerPos.x, z: playerPos.z },
+      this.weaponPickups.getSpawnPoints()
+    );
 
     this.weaponSystem = new WeaponSystem(ctx.camera, ctx.soundEngine, {
       onHudChange: () => {
@@ -151,6 +161,23 @@ export class ZombieMode implements IGameMode {
       ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
     }
 
+    // Auto-collect medkit (+20 PV) within 1.3 m only if HP < maxHP
+    const healed = this.medkitPickup?.updateAndCollect(
+      safeDt,
+      playerPos,
+      this.health.hp,
+      this.health.maxHp,
+      false
+    );
+    if (healed) {
+      const res = this.health.heal(healed.healAmount);
+      if (res.healed > 0) {
+        ctx.soundEngine.playMedkitHeal();
+        ctx.onPickupToast?.(healed.toast);
+        ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+      }
+    }
+
     this.hudEmitAccum += safeDt;
     if (this.hudEmitAccum >= 0.08) {
       this.hudEmitAccum = 0;
@@ -195,22 +222,44 @@ export class ZombieMode implements IGameMode {
 
   public tryManualPickup(ctx: GameModeContext): boolean {
     if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return false;
-    if (!this.weaponPickups || !this.weaponSystem) return false;
     const playerPos = ctx.physics.getPlayerFeetPosition();
-    const collected = this.weaponPickups.updateAndCollect(0, playerPos, true);
-    if (!collected) return false;
-    this.weaponSystem.unlockAndEquip(collected.weaponId);
-    ctx.soundEngine.playWeaponPickup();
-    ctx.onPickupToast?.(collected.toast);
-    ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
-    return true;
+    if (this.weaponPickups && this.weaponSystem) {
+      const collected = this.weaponPickups.updateAndCollect(0, playerPos, true);
+      if (collected) {
+        this.weaponSystem.unlockAndEquip(collected.weaponId);
+        ctx.soundEngine.playWeaponPickup();
+        ctx.onPickupToast?.(collected.toast);
+        ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+        return true;
+      }
+    }
+    if (this.medkitPickup) {
+      const healed = this.medkitPickup.updateAndCollect(
+        0,
+        playerPos,
+        this.health.hp,
+        this.health.maxHp,
+        true
+      );
+      if (healed) {
+        const res = this.health.heal(healed.healAmount);
+        if (res.healed > 0) {
+          ctx.soundEngine.playMedkitHeal();
+          ctx.onPickupToast?.(healed.toast);
+          ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public getPickupPrompt(ctx: GameModeContext): string | null {
     if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return null;
-    if (!this.weaponPickups) return null;
     const playerPos = ctx.physics.getPlayerFeetPosition();
-    return this.weaponPickups.getNearbyPrompt(playerPos);
+    const weaponPrompt = this.weaponPickups?.getNearbyPrompt(playerPos) ?? null;
+    if (weaponPrompt) return weaponPrompt;
+    return this.medkitPickup?.getNearbyPrompt(playerPos, this.health.hp, this.health.maxHp) ?? null;
   }
 
   public onExit(ctx: GameModeContext): void {
@@ -242,6 +291,10 @@ export class ZombieMode implements IGameMode {
     if (this.weaponPickups) {
       this.weaponPickups.dispose();
       this.weaponPickups = null;
+    }
+    if (this.medkitPickup) {
+      this.medkitPickup.dispose();
+      this.medkitPickup = null;
     }
     if (this.bloodEffect) {
       this.bloodEffect.dispose();

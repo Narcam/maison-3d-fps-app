@@ -439,4 +439,46 @@ describe('DoorSystem', () => {
 
     system.dispose();
   });
+
+  it('resetAllDoors closes all openings immediately, resets poses, syncs colliders, and notifies listeners', () => {
+    const plan = makeHouseTestPlan();
+    const updateKinematicBox = vi.fn<DoorPhysicsBridge['updateKinematicBox']>();
+    const physicsMock: DoorPhysicsBridge = {
+      addStaticDoorBox: vi.fn(() => ({ kind: 'static' } as never)),
+      addKinematicDoorBox: vi.fn((_x, _y, _z) => ({ kind: 'kinematic', id: Math.random() } as never)),
+      updateKinematicBox,
+      clearDoorColliders: vi.fn(),
+    };
+
+    const root = new THREE.Group();
+    const system = new DoorSystem(root, physicsMock, plan, makeFiveDoorsConfig(), false, computePlayableBounds(plan));
+    const listener = vi.fn<(state: DoorStateInfo) => void>();
+    system.onDoorStateChange(listener);
+
+    // Open every door (front door, sliding bay, iron gate, and 5 interior doors)
+    for (const d of system.getDoorStates()) {
+      system.toggleDoor(d.id);
+    }
+    for (let i = 0; i < 6; i++) {
+      system.update(0.1);
+    }
+    expect(system.getDoorStates().every((d) => d.isOpen && d.progress === 1)).toBe(true);
+
+    listener.mockClear();
+    updateKinematicBox.mockClear();
+
+    system.resetAllDoors();
+
+    for (const d of system.getDoorStates()) {
+      expect(d.isOpen).toBe(false);
+      expect(d.progress).toBe(0);
+      expect(d.isBlocking).toBe(true);
+    }
+    expect(system.isBlockingAt(2.0, 0.0)).toBe(true);
+    expect(system.isBlockingAt(6.5, 0.0)).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(system.getDoorCount());
+    expect(updateKinematicBox).toHaveBeenCalled();
+
+    system.dispose();
+  });
 });

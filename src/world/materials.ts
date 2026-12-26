@@ -47,6 +47,20 @@ function makeCanvasTexture(
   return tex;
 }
 
+/**
+ * Strips undefined map/bumpMap/roughnessMap keys before constructing a
+ * Three.js material to prevent console warnings in headless/Node tests.
+ */
+function withDefinedMaps<T extends Record<string, unknown>>(params: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
 function createPlasterBumpTexture(): THREE.CanvasTexture | undefined {
   const created = createSafeCanvas(256, 256);
   if (!created) return undefined;
@@ -55,11 +69,17 @@ function createPlasterBumpTexture(): THREE.CanvasTexture | undefined {
     const rng = createSeededRng(1013);
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 2400; i++) {
-      const v = Math.floor(110 + rng() * 36);
+    // Multi-scale plaster grain: fine sand + subtle trowel aggregates
+    for (let i = 0; i < 3200; i++) {
+      const v = Math.floor(108 + rng() * 40);
       ctx.fillStyle = `rgb(${v},${v},${v})`;
-      const s = rng() > 0.7 ? 3 : 2;
+      const s = rng() > 0.85 ? 4 : rng() > 0.55 ? 2 : 1;
       ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), s, s);
+    }
+    for (let i = 0; i < 120; i++) {
+      const v = Math.floor(118 + rng() * 22);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 10 + Math.floor(rng() * 14), 3);
     }
   }
   return makeCanvasTexture(canvas, THREE.NoColorSpace, 4, 4);
@@ -71,18 +91,53 @@ function createTileBumpTexture(): THREE.CanvasTexture | undefined {
   const { canvas, ctx } = created;
   if (ctx) {
     const rng = createSeededRng(2027);
-    ctx.fillStyle = '#dcdcdc';
+    ctx.fillStyle = '#e0e0e0';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 500; i++) {
-      const v = Math.floor(210 + rng() * 26);
+    for (let i = 0; i < 720; i++) {
+      const v = Math.floor(212 + rng() * 28);
       ctx.fillStyle = `rgb(${v},${v},${v})`;
-      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 6, 6);
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 5, 5);
     }
-    ctx.strokeStyle = '#383838';
+    // Crisp chamfered grout lines
+    ctx.strokeStyle = '#9c9c9c';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#2d2d2d';
     ctx.lineWidth = 4;
     ctx.strokeRect(0, 0, 256, 256);
   }
   return makeCanvasTexture(canvas, THREE.NoColorSpace, 1, 1);
+}
+
+function createPoolWaterBumpTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const img = ctx.createImageData(256, 256);
+    const data = img.data;
+    const twoPi = Math.PI * 2;
+    for (let y = 0; y < 256; y++) {
+      const ny = (y / 256) * twoPi;
+      for (let x = 0; x < 256; x++) {
+        const nx = (x / 256) * twoPi;
+        // Tileable layered sine ripples
+        const wave =
+          Math.sin(nx * 2 + ny) * 0.42 +
+          Math.sin(nx - ny * 3) * 0.30 +
+          Math.cos(nx * 4 + ny * 2) * 0.18 +
+          Math.sin(ny * 5 - nx * 2) * 0.10;
+        const v = Math.max(0, Math.min(255, Math.round(128 + wave * 90)));
+        const idx = (y * 256 + x) * 4;
+        data[idx] = v;
+        data[idx + 1] = v;
+        data[idx + 2] = v;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, 3, 2);
 }
 
 function createTileRoughnessTexture(): THREE.CanvasTexture | undefined {
@@ -183,17 +238,23 @@ function createTileTexture(): THREE.CanvasTexture | undefined {
   if (!created) return undefined;
   const { canvas: c, ctx } = created;
   if (ctx) {
-    // Matte warm taupe-grey 60x60 porcelain tile with subtle grain and fine grout
+    const rng = createSeededRng(6113);
+    // Matte warm taupe-grey 60x60 porcelain tile with subtle mineral grain and crisp grout
     ctx.fillStyle = '#706f6b';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 360; i++) {
-      const x = (i * 73) % 256;
-      const y = (i * 151) % 256;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.024)';
-      ctx.fillRect(x, y, 8, 8);
+    for (let i = 0; i < 620; i++) {
+      const x = Math.floor(rng() * 256);
+      const y = Math.floor(rng() * 256);
+      const s = 3 + Math.floor(rng() * 7);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.028)';
+      ctx.fillRect(x, y, s, s);
     }
-    ctx.strokeStyle = '#52514e';
-    ctx.lineWidth = 3;
+    // Crisp recessed grout line + soft highlight bevel
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#484744';
+    ctx.lineWidth = 4;
     ctx.strokeRect(0, 0, 256, 256);
   }
   // Strictly 1 tile = 1 UV unit; real-world 0.60 m scaling is applied via mesh UVs
@@ -205,15 +266,21 @@ function createDeckTexture(): THREE.CanvasTexture | undefined {
   if (!created) return undefined;
   const { canvas: c, ctx } = created;
   if (ctx) {
+    const rng = createSeededRng(6221);
     ctx.fillStyle = '#9c7b5c';
     ctx.fillRect(0, 0, 512, 512);
     const planks = 12;
     const ph = 512 / planks;
     for (let i = 0; i < planks; i++) {
-      const shade = ((i % 3) - 1) * 7;
+      const shade = ((i % 3) - 1) * 8;
       ctx.fillStyle = `rgb(${156 + shade}, ${123 + shade}, ${92 + shade})`;
       ctx.fillRect(0, i * ph + 2, 512, ph - 3);
-      ctx.fillStyle = '#5e4936';
+      // Fine wood grain fibers
+      for (let g = 0; g < 10; g++) {
+        ctx.fillStyle = g % 2 === 0 ? 'rgba(62,42,24,0.09)' : 'rgba(225,195,160,0.07)';
+        ctx.fillRect(0, i * ph + 3 + rng() * (ph - 6), 512, 1.5);
+      }
+      ctx.fillStyle = '#53402f';
       ctx.fillRect(0, i * ph, 512, 2);
     }
   }
@@ -254,16 +321,22 @@ function createParquetTexture(): THREE.CanvasTexture | undefined {
   if (!created) return undefined;
   const { canvas: c, ctx } = created;
   if (ctx) {
+    const rng = createSeededRng(6337);
     ctx.fillStyle = '#9e744c';
     ctx.fillRect(0, 0, 512, 512);
     const rows = 8;
     const rh = 512 / rows;
     for (let r = 0; r < rows; r++) {
-      const shade = (((r * 3) % 5) - 2) * 5;
+      const shade = (((r * 3) % 5) - 2) * 6;
       ctx.fillStyle = `rgb(${158 + shade}, ${116 + shade}, ${76 + shade})`;
       ctx.fillRect(0, r * rh + 1, 512, rh - 2);
+      // Fine subtle oak grain lines
+      for (let g = 0; g < 16; g++) {
+        ctx.fillStyle = g % 2 === 0 ? 'rgba(92,58,30,0.08)' : 'rgba(232,196,154,0.06)';
+        ctx.fillRect(0, r * rh + 2 + rng() * (rh - 4), 512, 1.5);
+      }
       const jx = ((r * 173) % 380) + 60;
-      ctx.fillStyle = '#735133';
+      ctx.fillStyle = '#6c4b2f';
       ctx.fillRect(jx, r * rh, 2, rh);
       ctx.fillRect(0, r * rh, 512, 1.5);
     }
@@ -642,48 +715,50 @@ const tileRoughnessMap = createTileRoughnessTexture();
 const parquetBumpMap = createWoodPlankBumpTexture(8, 3, 3);
 const deckBumpMap = createWoodPlankBumpTexture(12, 3, 2.5);
 const lawnBumpMap = createLawnBumpTexture();
+const poolWaterBumpMap = createPoolWaterBumpTexture();
+let poolAnimTime = 0;
 
 export const MAT = {
-  wallInt: new THREE.MeshStandardMaterial({
+  wallInt: new THREE.MeshStandardMaterial(withDefinedMaps({
     color: 0xf3efe6,
     roughness: 0.86,
     bumpMap: plasterBumpMap,
     bumpScale: 0.004,
-  }),
-  wallExt: new THREE.MeshStandardMaterial({
+  })),
+  wallExt: new THREE.MeshStandardMaterial(withDefinedMaps({
     color: 0xe6cfb5,
     roughness: 0.90,
     bumpMap: plasterBumpMap,
-    bumpScale: 0.012,
-  }),
-  wallRear: new THREE.MeshStandardMaterial({
+    bumpScale: 0.014,
+  })),
+  wallRear: new THREE.MeshStandardMaterial(withDefinedMaps({
     color: 0xe9e4da,
     roughness: 0.90,
     bumpMap: plasterBumpMap,
     bumpScale: 0.010,
-  }),
+  })),
   ceiling: new THREE.MeshStandardMaterial({ color: 0xfaf8f5, roughness: 0.92, side: THREE.DoubleSide }),
-  floorTile: new THREE.MeshStandardMaterial({
+  floorTile: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createTileTexture(),
     bumpMap: tileBumpMap,
-    bumpScale: 0.008,
+    bumpScale: 0.010,
     roughnessMap: tileRoughnessMap,
     roughness: 0.65,
     metalness: 0.05,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
-  }),
-  floorParquet: new THREE.MeshStandardMaterial({
+  })),
+  floorParquet: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createParquetTexture(),
     bumpMap: parquetBumpMap,
-    bumpScale: 0.008,
-    roughness: 0.68,
+    bumpScale: 0.009,
+    roughness: 0.66,
     metalness: 0.03,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
-  }),
+  })),
   floorRear: new THREE.MeshStandardMaterial({
     color: 0xd5d2cb,
     roughness: 0.8,
@@ -698,40 +773,40 @@ export const MAT = {
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   }),
-  wcGeoBlue: new THREE.MeshStandardMaterial({ map: createGeoTileBlueTexture(), roughness: 0.55 }),
-  wcGeoGray: new THREE.MeshStandardMaterial({ map: createGeoTileGrayTexture(), roughness: 0.55 }),
+  wcGeoBlue: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createGeoTileBlueTexture(), roughness: 0.55 })),
+  wcGeoGray: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createGeoTileGrayTexture(), roughness: 0.55 })),
   wallPink: new THREE.MeshStandardMaterial({ color: 0xc83b84, roughness: 0.85 }),
   wallBlue: new THREE.MeshStandardMaterial({ color: 0x3f82ad, roughness: 0.85 }),
-  curtainBath: new THREE.MeshStandardMaterial({ map: createBathCurtainTexture(), roughness: 0.88, side: THREE.DoubleSide }),
+  curtainBath: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createBathCurtainTexture(), roughness: 0.88, side: THREE.DoubleSide })),
   pineTree: new THREE.MeshStandardMaterial({ color: 0x1e5631, roughness: 0.9 }),
   ornamentRed: new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.25, metalness: 0.4 }),
   ornamentGold: new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.25, metalness: 0.55 }),
   fabricLightGray: new THREE.MeshStandardMaterial({ color: 0xb8bcc4, roughness: 0.9 }),
   wardrobeGlossGray: new THREE.MeshStandardMaterial({ color: 0x8d959e, roughness: 0.25, metalness: 0.15 }),
-  mirror: new THREE.MeshStandardMaterial({
+  mirror: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createMirrorTexture(),
     color: 0xf4f7fa,
     roughness: 0.10,
     metalness: 0.38,
     emissive: 0x3b434c,
     emissiveIntensity: 0.25,
-  }),
-  worktopSlate: new THREE.MeshStandardMaterial({
+  })),
+  worktopSlate: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createWorktopSlateTexture(),
     roughness: 0.48,
     metalness: 0.06,
-  }),
+  })),
   pinWood: new THREE.MeshStandardMaterial({ color: 0xd4a56a, roughness: 0.7 }),
-  deckWood: new THREE.MeshStandardMaterial({
+  deckWood: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createDeckTexture(),
     bumpMap: deckBumpMap,
-    bumpScale: 0.012,
-    roughness: 0.78,
+    bumpScale: 0.014,
+    roughness: 0.76,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
-  }),
-  lawn: new THREE.MeshStandardMaterial({
+  })),
+  lawn: new THREE.MeshStandardMaterial(withDefinedMaps({
     map: createLawnTexture(),
     bumpMap: lawnBumpMap,
     bumpScale: 0.018,
@@ -739,7 +814,7 @@ export const MAT = {
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
-  }),
+  })),
   gravel: new THREE.MeshStandardMaterial({
     color: 0xd4cec2,
     roughness: 0.95,
@@ -749,13 +824,15 @@ export const MAT = {
   }),
   poolCoping: new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.72 }),
   poolLiner: new THREE.MeshStandardMaterial({ color: 0x7ec8e3, roughness: 0.45 }),
-  poolWater: new THREE.MeshPhysicalMaterial({
+  poolWater: new THREE.MeshPhysicalMaterial(withDefinedMaps({
     color: 0x22c3d6,
     transparent: true,
     opacity: 0.58,
-    roughness: 0.12,
-    metalness: 0.05,
-  }),
+    roughness: 0.10,
+    metalness: 0.06,
+    bumpMap: poolWaterBumpMap,
+    bumpScale: 0.024,
+  })),
   concreteBlock: new THREE.MeshStandardMaterial({ color: 0x9ea3a8, roughness: 0.92 }),
   terracotta: new THREE.MeshStandardMaterial({ color: 0xb85c3c, roughness: 0.75 }),
   burgundy: new THREE.MeshStandardMaterial({ color: 0x6e2430, roughness: 0.55 }),
@@ -767,8 +844,8 @@ export const MAT = {
   glass: new THREE.MeshPhysicalMaterial({ color: 0xdcf2ff, transparent: true, opacity: 0.34, roughness: 0.08, metalness: 0.1 }),
   tintedGlass: new THREE.MeshPhysicalMaterial({ color: 0x161c22, transparent: true, opacity: 0.90, roughness: 0.12, metalness: 0.25 }),
   carSlate: new THREE.MeshStandardMaterial({ color: 0x5c636b, roughness: 0.28, metalness: 0.45 }),
-  guitarSunburst: new THREE.MeshStandardMaterial({ map: createSunburstTexture(), roughness: 0.34, metalness: 0.06 }),
-  guitarDarkGreen: new THREE.MeshStandardMaterial({ map: createGuitarDarkGreenTexture(), roughness: 0.30, metalness: 0.08 }),
+  guitarSunburst: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createSunburstTexture(), roughness: 0.34, metalness: 0.06 })),
+  guitarDarkGreen: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createGuitarDarkGreenTexture(), roughness: 0.30, metalness: 0.08 })),
   blackMetal: new THREE.MeshStandardMaterial({ color: 0x1f1f22, roughness: 0.45, metalness: 0.6 }),
   charcoal: new THREE.MeshStandardMaterial({ color: 0x25272a, roughness: 0.5 }),
   lightOak: new THREE.MeshStandardMaterial({ color: 0xc49a6c, roughness: 0.65 }),
@@ -789,7 +866,7 @@ export const MAT = {
   wicker: new THREE.MeshStandardMaterial({ color: 0xb68b58, roughness: 0.9 }),
   claustra: new THREE.MeshStandardMaterial({ color: 0xa87444, roughness: 0.82 }),
   parasolBlue: new THREE.MeshStandardMaterial({ color: 0x1f6fa8, roughness: 0.75 }),
-  awning: new THREE.MeshStandardMaterial({ map: createAwningTexture(), roughness: 0.8, side: THREE.DoubleSide }),
+  awning: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createAwningTexture(), roughness: 0.8, side: THREE.DoubleSide })),
   foliageDark: new THREE.MeshStandardMaterial({ color: 0x3f6e33, roughness: 0.88 }),
   foliageLight: new THREE.MeshStandardMaterial({ color: 0x629444, roughness: 0.88 }),
   olive: new THREE.MeshStandardMaterial({ color: 0x6f8760, roughness: 0.9 }),
@@ -814,13 +891,25 @@ export const MAT = {
   ledDiffuser: new THREE.MeshStandardMaterial({ color: 0xf7f8fa, emissive: 0xfff2d6, emissiveIntensity: 0.55, roughness: 0.35 }),
   brass: new THREE.MeshStandardMaterial({ color: 0xb88b3b, roughness: 0.32, metalness: 0.72 }),
   copperPipe: new THREE.MeshStandardMaterial({ color: 0xb56944, roughness: 0.38, metalness: 0.68 }),
-  worldMapRadiator: new THREE.MeshStandardMaterial({ map: createWorldMapTexture(), roughness: 0.42, metalness: 0.02 }),
+  worldMapRadiator: new THREE.MeshStandardMaterial(withDefinedMaps({ map: createWorldMapTexture(), roughness: 0.42, metalness: 0.02 })),
   rearFurniture: new THREE.MeshStandardMaterial({ color: 0xc9c6bf, roughness: 0.8 }),
   clayNeutral: new THREE.MeshStandardMaterial({ color: 0xebe8e2, roughness: 0.92, metalness: 0.0 }),
 } as const;
 
 export type MaterialMap = typeof MAT;
 export type MaterialKey = keyof MaterialMap;
+
+/**
+ * Animates subtle procedural pool water ripples in the render loop.
+ */
+export function updateAnimatedMaterials(dt: number): void {
+  const safeDt = Math.min(Math.max(dt, 0), 0.05);
+  if (safeDt <= 0 || !poolWaterBumpMap) return;
+  poolAnimTime += safeDt;
+  poolWaterBumpMap.offset.x = (poolWaterBumpMap.offset.x + safeDt * 0.032) % 1;
+  poolWaterBumpMap.offset.y = (poolWaterBumpMap.offset.y + safeDt * 0.021) % 1;
+  MAT.poolWater.bumpScale = 0.022 + Math.sin(poolAnimTime * 1.4) * 0.004;
+}
 
 export interface PaletteEntry {
   key: MaterialKey;

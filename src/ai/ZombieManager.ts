@@ -16,31 +16,72 @@ import {
   setZombieHitFlash,
   type ZombieAnimState,
   type ZombieRig,
+  type ZombieTier,
 } from './ZombieModel.ts';
 import {
+  classifyZombieSoundOcclusion,
   hasClearCombatLine,
+  hasZombieVisualLineOfSight,
   rayIntersectVerticalCylinder,
   type CombatOcclusionQuery,
   type Vec3,
 } from '../combat/LineOfSight.ts';
 
 export const ZOMBIE_COUNT = 10;
-export const ZOMBIE_MAX_HP = 100;
+export const ZOMBIE_LIGHT_COUNT = 5;
+export const ZOMBIE_HEAVY_COUNT = 5;
+export const ZOMBIE_LIGHT_HP = 2;
+export const ZOMBIE_HEAVY_HP = 3;
+export const ZOMBIE_LIGHT_CHASE_SPEED_MPS = 2.05;
+export const ZOMBIE_HEAVY_CHASE_SPEED_MPS = 1.54;
+export const ZOMBIE_LIGHT_WANDER_SPEED_MPS = 0.72;
+export const ZOMBIE_HEAVY_WANDER_SPEED_MPS = 0.54;
 export const ZOMBIE_ATTACK_DAMAGE = 15;
 export const ZOMBIE_ATTACK_RANGE_M = 1.25;
 export const ZOMBIE_ATTACK_COOLDOWN_S = 1.1;
 export const ZOMBIE_DEATH_ANIM_S = 0.45;
+export const DETECT_SIGHT_RANGE_M = 16.0;
 
-const CHASE_SPEED_MPS = 2.05;
-const WANDER_SPEED_MPS = 0.72;
-const DETECT_PROXIMITY_M = 4.5;
-const DETECT_SIGHT_RANGE_M = 16.0;
 const REPATH_INTERVAL_S = 0.40;
 const SEPARATION_RADIUS_M = 0.85;
 const SEPARATION_STRENGTH = 1.6;
 const DOOR_STOP_MARGIN_M = 0.28;
 
 export type ZombieAiState = ZombieAnimState;
+
+export interface ZombieSpawnProfile {
+  tier: ZombieTier;
+  maxHp: number;
+  chaseSpeed: number;
+  wanderSpeed: number;
+}
+
+/**
+ * Generates balanced zombie profiles: strictly 5 fast light (2 PV)
+ * and 5 slower heavy (3 PV, ~75% speed) alternating across the spawn list.
+ */
+export function createZombieSpawnProfiles(count = ZOMBIE_COUNT): ZombieSpawnProfile[] {
+  const profiles: ZombieSpawnProfile[] = [];
+  for (let i = 0; i < count; i++) {
+    const isHeavy = i % 2 === 1;
+    if (isHeavy) {
+      profiles.push({
+        tier: 'heavy',
+        maxHp: ZOMBIE_HEAVY_HP,
+        chaseSpeed: ZOMBIE_HEAVY_CHASE_SPEED_MPS,
+        wanderSpeed: ZOMBIE_HEAVY_WANDER_SPEED_MPS,
+      });
+    } else {
+      profiles.push({
+        tier: 'light',
+        maxHp: ZOMBIE_LIGHT_HP,
+        chaseSpeed: ZOMBIE_LIGHT_CHASE_SPEED_MPS,
+        wanderSpeed: ZOMBIE_LIGHT_WANDER_SPEED_MPS,
+      });
+    }
+  }
+  return profiles;
+}
 
 export interface ZombieHitbox {
   radius: number;
@@ -49,6 +90,7 @@ export interface ZombieHitbox {
 
 export interface ZombieEntity {
   id: string;
+  tier: ZombieTier;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -58,6 +100,8 @@ export interface ZombieEntity {
   z: number;
   yaw: number;
   speed: number;
+  chaseSpeed: number;
+  wanderSpeed: number;
   hitbox: ZombieHitbox;
   rig: ZombieRig;
 }
@@ -75,12 +119,42 @@ interface ManagedZombie extends ZombieEntity {
   groanTimer: number;
   wanderTarget: { x: number; z: number } | null;
   wanderWaitTimer: number;
+  lastSeenPos: { x: number; z: number } | null;
+  hadVisualContact: boolean;
 }
 
 export interface ZombieManagerCallbacks {
   onPlayerDamaged?: (damage: number, attackerId: string) => void;
   onZombieHit?: (zombieId: string, point: Vec3, groundY: number, killed: boolean) => void;
   onZombieKilled?: (zombieId: string, aliveRemaining: number) => void;
+}
+
+/**
+ * Pure check verifying whether a zombie can visually see the player.
+ * Blocked by walls, partitions, high furniture, and closed doors.
+ * Transparent windows let sight pass through.
+ */
+export function canZombieSeePlayer(
+  zombie: { alive: boolean; x: number; y: number; z: number; hitbox: { height: number } },
+  playerPos: Vec3,
+  occlusion: CombatOcclusionQuery,
+  maxRange = DETECT_SIGHT_RANGE_M
+): boolean {
+  if (!zombie.alive) return false;
+  const distXZ = Math.hypot(playerPos.x - zombie.x, playerPos.z - zombie.z);
+  if (distXZ > maxRange) return false;
+
+  const zombieEye: Vec3 = {
+    x: zombie.x,
+    y: zombie.y + Math.max(1.3, zombie.hitbox.height * 0.88),
+    z: zombie.z,
+  };
+  const playerEye: Vec3 = {
+    x: playerPos.x,
+    y: playerPos.y + 1.52,
+    z: playerPos.z,
+  };
+  return hasZombieVisualLineOfSight(zombieEye, playerEye, occlusion);
 }
 
 /**
@@ -132,7 +206,7 @@ export function applyDamageToZombieRecord(
     return { applied: false, killed: false };
   }
   zombie.hp = Math.max(0, zombie.hp - damage);
-  if (zombie.hp <= 0) {
+  if (zombie.hp <= 1e-6) {
     zombie.hp = 0;
     zombie.alive = false;
     zombie.state = 'dead';
@@ -185,10 +259,12 @@ export class ZombieManager {
       preferBalancedInsideOutside: true,
     });
 
+    const profiles = createZombieSpawnProfiles(spawns.length);
     for (let i = 0; i < spawns.length; i++) {
       const sp = spawns[i];
+      const profile = profiles[i];
       const id = `zombie_${i + 1}`;
-      const rig = createZombieRig(i, id);
+      const rig = createZombieRig(i, id, profile.tier);
       const yaw = Math.atan2(playerPos.x - sp.x, playerPos.z - sp.z);
       rig.root.position.set(sp.x, sp.y, sp.z);
       rig.root.rotation.y = yaw;
@@ -196,8 +272,9 @@ export class ZombieManager {
 
       this.zombies.push({
         id,
-        hp: ZOMBIE_MAX_HP,
-        maxHp: ZOMBIE_MAX_HP,
+        tier: profile.tier,
+        hp: profile.maxHp,
+        maxHp: profile.maxHp,
         alive: true,
         state: 'wander',
         x: sp.x,
@@ -205,8 +282,10 @@ export class ZombieManager {
         z: sp.z,
         yaw,
         speed: 0,
+        chaseSpeed: profile.chaseSpeed,
+        wanderSpeed: profile.wanderSpeed,
         hitbox: {
-          radius: 0.30 * rig.scale,
+          radius: (profile.tier === 'heavy' ? 0.34 : 0.30) * rig.scale,
           height: 1.72 * rig.scale,
         },
         rig,
@@ -222,6 +301,8 @@ export class ZombieManager {
         groanTimer: 2.0 + Math.random() * 5.5,
         wanderTarget: null,
         wanderWaitTimer: Math.random() * 1.5,
+        lastSeenPos: null,
+        hadVisualContact: false,
       });
     }
 
@@ -230,6 +311,10 @@ export class ZombieManager {
       for (const z of this.zombies) {
         if (z.alive) {
           z.repathTimer = 0;
+          if (!z.hadVisualContact && z.lastSeenPos) {
+            z.path = this.navGrid.findPath({ x: z.x, z: z.z }, z.lastSeenPos);
+            z.pathIndex = 0;
+          }
         }
       }
     });
@@ -396,18 +481,30 @@ export class ZombieManager {
       const dzP = playerPos.z - z.z;
       const distPlayer = Math.hypot(dxP, dzP);
 
-      const blockedByDoor = this.navGrid.isBlockedByClosedDoor(z.x, z.z, playerPos.x, playerPos.z);
-      const hasSight = !blockedByDoor && this.navGrid.hasLineOfSight(z.x, z.z, playerPos.x, playerPos.z);
-
-      // Periodic spatialized groans
+      // Periodic spatialized groans with sound occlusion:
+      // blocked by walls/partitions/windows -> silent; closed door only -> muffled
       if (z.groanTimer <= 0) {
-        const pan = distPlayer > 0.1 ? (dxP * -rightX + dzP * -rightZ) / distPlayer : 0;
-        this.soundEngine.playZombieGroan(distPlayer, pan, z.variantIndex);
+        const soundState = classifyZombieSoundOcclusion(
+          { x: z.x, y: z.y + 1.15, z: z.z },
+          { x: playerPos.x, y: playerPos.y + 1.35, z: playerPos.z },
+          occlusion
+        );
+        if (soundState !== 'blocked') {
+          const pan = distPlayer > 0.1 ? (dxP * -rightX + dzP * -rightZ) / distPlayer : 0;
+          this.soundEngine.playZombieGroan(
+            distPlayer,
+            pan,
+            z.variantIndex,
+            soundState === 'muffled_door'
+          );
+        }
         z.groanTimer = 4.5 + Math.random() * 6.5;
       }
 
       // Melee attack ONLY with strict bilateral combat line (never through closed doors/windows/walls)
       if (canZombieAttackPlayer(z, playerPos, occlusion)) {
+        z.lastSeenPos = { x: playerPos.x, z: playerPos.z };
+        z.hadVisualContact = true;
         z.state = 'attack';
         z.speed = 0;
         z.yaw = this.turnToward(z.yaw, Math.atan2(dxP, dzP), safeDt * 9);
@@ -420,12 +517,12 @@ export class ZombieManager {
         continue;
       }
 
-      // Detection logic: proximity or line of sight
-      const detectsPlayer =
-        distPlayer <= DETECT_PROXIMITY_M ||
-        (distPlayer <= DETECT_SIGHT_RANGE_M && hasSight);
+      // Visual-only detection: zombies never chase through walls or closed doors by proximity alone
+      const seesPlayer = canZombieSeePlayer(z, playerPos, occlusion, DETECT_SIGHT_RANGE_M);
 
-      if (detectsPlayer) {
+      if (seesPlayer) {
+        z.lastSeenPos = { x: playerPos.x, z: playerPos.z };
+        z.hadVisualContact = true;
         if (z.repathTimer <= 0) {
           z.repathTimer = REPATH_INTERVAL_S + Math.random() * 0.12;
           z.path = this.navGrid.findPath({ x: z.x, z: z.z }, { x: playerPos.x, z: playerPos.z });
@@ -434,13 +531,28 @@ export class ZombieManager {
 
         if (z.path.length > 0 && z.pathIndex < z.path.length) {
           z.state = 'chase';
-          const moveSpeed = CHASE_SPEED_MPS + (z.variantIndex % 3) * 0.08;
+          const moveSpeed = z.chaseSpeed + (z.variantIndex % 3) * 0.04;
           this.followPath(z, i, moveSpeed, safeDt);
         } else {
-          // Player is behind a closed door or unreachable: stay on this side without clipping
+          // Player is visible behind a window or unreachable: face player without clipping
           z.state = z.attackAnimTimer > 0 ? 'attack' : 'idle';
           z.speed = 0;
           z.yaw = this.turnToward(z.yaw, Math.atan2(dxP, dzP), safeDt * 4);
+        }
+      } else if (z.lastSeenPos !== null) {
+        if (z.hadVisualContact) {
+          z.hadVisualContact = false;
+          z.path = this.navGrid.findPath({ x: z.x, z: z.z }, z.lastSeenPos);
+          z.pathIndex = 0;
+        }
+        const distLastSeen = Math.hypot(z.lastSeenPos.x - z.x, z.lastSeenPos.z - z.z);
+        if (distLastSeen < 0.45 || z.path.length === 0 || z.pathIndex >= z.path.length) {
+          z.lastSeenPos = null;
+          this.updateWander(z, i, safeDt);
+        } else {
+          z.state = 'chase';
+          const moveSpeed = z.chaseSpeed + (z.variantIndex % 3) * 0.04;
+          this.followPath(z, i, moveSpeed, safeDt);
         }
       } else {
         this.updateWander(z, i, safeDt);
@@ -453,7 +565,7 @@ export class ZombieManager {
   private updateWander(z: ManagedZombie, selfIndex: number, dt: number): void {
     if (z.path.length > 0 && z.pathIndex < z.path.length) {
       z.state = 'wander';
-      this.followPath(z, selfIndex, WANDER_SPEED_MPS, dt);
+      this.followPath(z, selfIndex, z.wanderSpeed, dt);
       return;
     }
 

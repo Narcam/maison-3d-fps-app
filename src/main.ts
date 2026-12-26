@@ -20,6 +20,7 @@ import { HudManager } from './ui/HudManager.ts';
 ensureZodJitless();
 
 const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
+const STORAGE_ADVANCED_FX_KEY = 'maison3d_advanced_fx';
 
 type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated' | 'victory';
 
@@ -42,6 +43,24 @@ function savePlayerName(name: string): void {
   }
 }
 
+function loadAdvancedFxEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ADVANCED_FX_KEY);
+    if (raw === null) return true;
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function saveAdvancedFxEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_ADVANCED_FX_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const container = document.getElementById('canvas-container');
   if (!container) {
@@ -52,6 +71,7 @@ async function bootstrap(): Promise<void> {
   let activeMode: GameModeId = 'visit';
   let gameConfig: GameConfig = await loadGameConfig();
   let playerName = loadSavedPlayerName();
+  let advancedFxEnabled = loadAdvancedFxEnabled();
   const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
   let saveTimeout: number | null = null;
@@ -129,6 +149,12 @@ async function bootstrap(): Promise<void> {
       soundEngine.toggleMusicMute();
       hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
     },
+    onToggleAdvancedEffects: () => {
+      advancedFxEnabled = !advancedFxEnabled;
+      saveAdvancedFxEnabled(advancedFxEnabled);
+      engine?.setAdvancedEffectsEnabled(advancedFxEnabled);
+      hud.setAdvancedEffectsState(advancedFxEnabled);
+    },
     onBackHome: () => {
       if (!engine) return;
       phase = 'welcome';
@@ -174,6 +200,7 @@ async function bootstrap(): Promise<void> {
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
+  hud.setAdvancedEffectsState(advancedFxEnabled);
   hud.setWelcomeScores(mergeHighScores(gameConfig.highScores));
 
   try {
@@ -233,6 +260,7 @@ async function bootstrap(): Promise<void> {
     );
     engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);
+    engine.setAdvancedEffectsEnabled(advancedFxEnabled);
     engine.teleportToSpawn(gameConfig.settings.defaultSpawn);
     engine.startLoop();
     hud.setReady(true);

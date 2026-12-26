@@ -5,7 +5,7 @@
 // =========================================================================
 import * as THREE from 'three';
 import type { PlanItem, PlanMaison } from '../contracts/planSchema.ts';
-import { MAT, getMaterial } from './materials.ts';
+import { MAT, getMaterial, updateAnimatedMaterials } from './materials.ts';
 import { CATALOG } from './catalog.ts';
 import { buildHouseStructure, type HouseStructure } from './structure.ts';
 import { OPENING_ITEM_TYPES } from '../physics/colliderFilter.ts';
@@ -24,6 +24,7 @@ export interface BuiltWorld {
   };
   applyDayLighting: () => void;
   applyNightLighting: () => void;
+  update: (dt: number) => void;
   dispose: () => void;
 }
 
@@ -192,6 +193,9 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
     lights: { hemiLight, sunLight, interiorFill, ambientLight },
     applyDayLighting,
     applyNightLighting,
+    update: (dt: number) => {
+      updateAnimatedMaterials(dt);
+    },
     dispose,
   };
 }

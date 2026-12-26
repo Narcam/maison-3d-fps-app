@@ -34,6 +34,10 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'chainsaw',
 ];
 
+export const HEADSHOT_MULTIPLIER = 1;
+export const SHOTGUN_PELLET_DAMAGE = 0.5;
+export const SHOTGUN_MAX_DAMAGE_PER_SHOT = 2;
+
 export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
   knife: {
     id: 'knife',
@@ -41,7 +45,7 @@ export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
     label: 'Couteau',
     shortLabel: 'Couteau',
     range: 1.8,
-    damage: 35,
+    damage: 1,
     cooldownSec: 0.42,
     kind: 'melee',
     pellets: 1,
@@ -53,7 +57,7 @@ export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
     label: 'Pistolet',
     shortLabel: 'Pistolet',
     range: 35,
-    damage: 40,
+    damage: 1,
     cooldownSec: 0.35,
     kind: 'hitscan',
     pellets: 1,
@@ -65,7 +69,7 @@ export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
     label: 'Fusil à pompe',
     shortLabel: 'Pompe',
     range: 18,
-    damage: 20,
+    damage: SHOTGUN_MAX_DAMAGE_PER_SHOT,
     cooldownSec: 0.9,
     kind: 'hitscan',
     pellets: 7,
@@ -77,13 +81,38 @@ export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
     label: 'Tronçonneuse',
     shortLabel: 'Tronço.',
     range: 2.1,
-    damage: 22,
-    cooldownSec: 0.16,
+    damage: 2,
+    cooldownSec: 0.18,
     kind: 'continuous_melee',
     pellets: 1,
     spreadRad: 0,
   },
 };
+
+/**
+ * Computes weapon damage with zero headshot bonus (head === body).
+ */
+export function computeWeaponDamage(weaponId: WeaponId, _isHeadshot = false): number {
+  return WEAPON_SPECS[weaponId].damage * HEADSHOT_MULTIPLIER;
+}
+
+/**
+ * Pure helper cycling strictly among unlocked weapons (wrapping around).
+ */
+export function getNextUnlockedWeapon(
+  current: WeaponId,
+  unlocked: Readonly<Record<WeaponId, boolean>>,
+  delta: number
+): WeaponId {
+  const available = WEAPON_ORDER.filter((id) => unlocked[id]);
+  if (available.length === 0) return current;
+  if (available.length === 1) return available[0];
+  const idx = available.indexOf(current);
+  const startIdx = idx >= 0 ? idx : 0;
+  const step = delta >= 0 ? 1 : -1;
+  const nextIdx = (startIdx + step + available.length) % available.length;
+  return available[nextIdx] ?? current;
+}
 
 export interface ZombieCombatTarget {
   id: string;
@@ -164,6 +193,49 @@ export function resolveOccludedHitscanShot(
 }
 
 /**
+ * Pure occlusion-first multi-pellet shotgun resolution (testable in Node!).
+ * Accumulates pellet hits per zombie and caps total damage per shot at maxDamagePerZombie.
+ */
+export function resolveOccludedShotgunBlast(
+  origin: Vec3,
+  pelletDirections: readonly Vec3[],
+  maxDistance: number,
+  pelletDamage: number,
+  maxDamagePerZombie: number,
+  occlusion: CombatOcclusionQuery,
+  targets: WeaponHitQuery
+): { hitZombieIds: string[]; damageByZombie: Record<string, number> } {
+  const damageByZombie: Record<string, number> = {};
+  const firstHitPointByZombie = new Map<string, Vec3>();
+
+  for (const direction of pelletDirections) {
+    const obstacle = findNearestCombatObstacle(origin, direction, maxDistance, occlusion);
+    const effectiveMax = obstacle ? obstacle.distance : maxDistance;
+    const zombieHit = targets.findHitscanZombie(origin, direction, effectiveMax);
+    if (!zombieHit) continue;
+    if (obstacle && obstacle.distance <= zombieHit.distance + 0.01) continue;
+
+    const zId = zombieHit.zombie.id;
+    const prev = damageByZombie[zId] ?? 0;
+    damageByZombie[zId] = Math.min(maxDamagePerZombie, prev + pelletDamage);
+    if (!firstHitPointByZombie.has(zId)) {
+      firstHitPointByZombie.set(zId, zombieHit.point);
+    }
+  }
+
+  const hitZombieIds: string[] = [];
+  for (const [zId, totalDamage] of Object.entries(damageByZombie)) {
+    const hitPoint = firstHitPointByZombie.get(zId);
+    if (!hitPoint || totalDamage <= 0) continue;
+    if (targets.applyDamage(zId, totalDamage, hitPoint)) {
+      hitZombieIds.push(zId);
+    }
+  }
+
+  return { hitZombieIds, damageByZombie };
+}
+
+/**
  * Pure occlusion-checked melee swing resolution (knife & chainsaw).
  */
 export function resolveOccludedMeleeStrike(
@@ -237,55 +309,94 @@ export function buildWeaponMeshReplica(
   const group = new THREE.Group();
   group.name = `weapon_mesh_${weaponId}`;
 
-  const metalDark = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.42, metalness: 0.78 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.25, metalness: 0.92 });
+  const metalDark = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.40, metalness: 0.80 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xadb7c4, roughness: 0.22, metalness: 0.94 });
   const grip = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.85, metalness: 0.1 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.72, metalness: 0.05 });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.48, metalness: 0.12 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.68, metalness: 0.06 });
+  const woodDark = new THREE.MeshStandardMaterial({ color: 0x452a14, roughness: 0.78, metalness: 0.04 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc8a44d, roughness: 0.30, metalness: 0.85 });
+  const orange = new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.44, metalness: 0.14 });
+  const nightSightMat = new THREE.MeshBasicMaterial({ color: 0x9ef01a });
   const flashMat = new THREE.MeshBasicMaterial({
     color: 0xfff08a,
     transparent: true,
     opacity: 0.92,
   });
-  mats.push(metalDark, steel, grip, wood, orange, flashMat);
+  mats.push(metalDark, steel, grip, wood, woodDark, brass, orange, nightSightMat, flashMat);
 
   if (weaponId === 'knife') {
+    // Grip handle with ribbed grip bands & steel pommel
     addBoxMesh(group, 0.036, 0.044, 0.14, grip, 0, 0, 0.05, geoms);
-    addBoxMesh(group, 0.08, 0.018, 0.022, steel, 0, 0.008, -0.025, geoms);
-    addBoxMesh(group, 0.012, 0.042, 0.22, steel, 0, 0.006, -0.14, geoms);
-    addBoxMesh(group, 0.008, 0.022, 0.07, steel, 0, 0.002, -0.26, geoms, 0.22, 0, 0);
+    addBoxMesh(group, 0.039, 0.047, 0.012, metalDark, 0, 0, 0.02, geoms);
+    addBoxMesh(group, 0.039, 0.047, 0.012, metalDark, 0, 0, 0.06, geoms);
+    addBoxMesh(group, 0.039, 0.047, 0.012, metalDark, 0, 0, 0.10, geoms);
+    addBoxMesh(group, 0.042, 0.048, 0.022, steel, 0, 0, 0.125, geoms);
+    // Double crossguard
+    addBoxMesh(group, 0.092, 0.018, 0.024, steel, 0, 0.008, -0.025, geoms);
+    addBoxMesh(group, 0.018, 0.054, 0.024, steel, 0, 0.006, -0.025, geoms);
+    // Beveled blade + metallic fuller groove
+    addBoxMesh(group, 0.012, 0.044, 0.22, steel, 0, 0.006, -0.14, geoms);
+    addBoxMesh(group, 0.015, 0.012, 0.16, metalDark, 0, 0.014, -0.13, geoms);
+    addBoxMesh(group, 0.008, 0.024, 0.075, steel, 0, 0.003, -0.26, geoms, 0.22, 0, 0);
     return { group };
   }
 
   if (weaponId === 'pistol') {
+    // Textured grip panels & trigger guard
     addBoxMesh(group, 0.044, 0.11, 0.068, grip, 0, -0.055, 0.04, geoms, 0.18, 0, 0);
-    addBoxMesh(group, 0.042, 0.044, 0.22, metalDark, 0, 0.012, -0.04, geoms);
-    addBoxMesh(group, 0.036, 0.028, 0.19, steel, 0, 0.032, -0.045, geoms);
-    addBoxMesh(group, 0.01, 0.014, 0.016, steel, 0, 0.052, -0.12, geoms);
+    addBoxMesh(group, 0.048, 0.082, 0.044, woodDark, 0, -0.055, 0.04, geoms, 0.18, 0, 0);
+    addBoxMesh(group, 0.016, 0.036, 0.046, metalDark, 0, -0.018, -0.02, geoms);
+    // Receiver, slide, ejection port & luminous front sight
+    addBoxMesh(group, 0.042, 0.042, 0.22, metalDark, 0, 0.012, -0.04, geoms);
+    addBoxMesh(group, 0.038, 0.028, 0.195, steel, 0, 0.033, -0.045, geoms);
+    addBoxMesh(group, 0.012, 0.016, 0.052, grip, 0.016, 0.034, -0.035, geoms);
+    addBoxMesh(group, 0.010, 0.012, 0.014, steel, 0, 0.051, 0.032, geoms);
+    addBoxMesh(group, 0.010, 0.013, 0.014, nightSightMat, 0, 0.052, -0.125, geoms);
     const flash = addBoxMesh(group, 0.085, 0.085, 0.085, flashMat, 0, 0.028, -0.2, geoms, 0, 0, Math.PI / 4);
     flash.visible = false;
     return { group, muzzleFlash: flash };
   }
 
   if (weaponId === 'shotgun') {
+    // Stock + dark rubber buttpad
     addBoxMesh(group, 0.056, 0.095, 0.26, wood, 0, -0.03, 0.16, geoms, 0.14, 0, 0);
-    addBoxMesh(group, 0.062, 0.078, 0.22, metalDark, 0, 0.015, -0.04, geoms);
-    addBoxMesh(group, 0.036, 0.036, 0.44, steel, 0, 0.036, -0.32, geoms);
-    addBoxMesh(group, 0.032, 0.032, 0.36, metalDark, 0, 0.002, -0.28, geoms);
-    addBoxMesh(group, 0.052, 0.048, 0.14, wood, 0, -0.01, -0.24, geoms);
+    addBoxMesh(group, 0.058, 0.098, 0.026, grip, 0, -0.048, 0.295, geoms, 0.14, 0, 0);
+    // Detailed receiver & shell ejection port
+    addBoxMesh(group, 0.064, 0.080, 0.23, metalDark, 0, 0.015, -0.04, geoms);
+    addBoxMesh(group, 0.014, 0.030, 0.075, steel, 0.029, 0.024, -0.035, geoms);
+    // Barrel, magazine tube & barrel bands
+    addBoxMesh(group, 0.036, 0.036, 0.45, steel, 0, 0.036, -0.325, geoms);
+    addBoxMesh(group, 0.032, 0.032, 0.37, metalDark, 0, 0.002, -0.285, geoms);
+    addBoxMesh(group, 0.042, 0.062, 0.020, metalDark, 0, 0.020, -0.44, geoms);
+    addBoxMesh(group, 0.042, 0.058, 0.020, metalDark, 0, 0.020, -0.18, geoms);
+    // Ribbed wooden pump forend + brass bead sight
+    addBoxMesh(group, 0.054, 0.050, 0.15, wood, 0, -0.01, -0.24, geoms);
+    addBoxMesh(group, 0.057, 0.053, 0.014, woodDark, 0, -0.01, -0.20, geoms);
+    addBoxMesh(group, 0.057, 0.053, 0.014, woodDark, 0, -0.01, -0.24, geoms);
+    addBoxMesh(group, 0.057, 0.053, 0.014, woodDark, 0, -0.01, -0.28, geoms);
+    addBoxMesh(group, 0.012, 0.014, 0.014, brass, 0, 0.059, -0.53, geoms);
     const flash = addBoxMesh(group, 0.16, 0.16, 0.16, flashMat, 0, 0.036, -0.58, geoms, 0, 0, Math.PI / 4);
     flash.visible = false;
     return { group, muzzleFlash: flash };
   }
 
-  // chainsaw
+  // chainsaw: engine body, starter housing, exhaust grille, guard & toothed chain
   addBoxMesh(group, 0.15, 0.14, 0.24, orange, 0, -0.01, 0.08, geoms);
+  addBoxMesh(group, 0.022, 0.10, 0.14, metalDark, -0.082, -0.005, 0.08, geoms);
+  addBoxMesh(group, 0.032, 0.055, 0.075, grip, 0.078, -0.025, 0.04, geoms);
+  addBoxMesh(group, 0.17, 0.048, 0.018, grip, 0, 0.088, -0.032, geoms);
   addBoxMesh(group, 0.16, 0.025, 0.025, grip, 0, 0.095, 0.02, geoms);
   addBoxMesh(group, 0.03, 0.09, 0.03, grip, -0.07, 0.055, 0.02, geoms);
   addBoxMesh(group, 0.03, 0.09, 0.03, grip, 0.07, 0.055, 0.02, geoms);
   addBoxMesh(group, 0.05, 0.05, 0.14, grip, 0, -0.02, 0.24, geoms);
   addBoxMesh(group, 0.024, 0.078, 0.44, steel, 0, -0.005, -0.24, geoms);
   const chainStrip = addBoxMesh(group, 0.032, 0.092, 0.45, metalDark, 0, -0.005, -0.245, geoms);
+  // Visible metallic saw teeth along the top & bottom of the bar
+  for (let i = 0; i < 6; i++) {
+    const tz = -0.07 - i * 0.068;
+    addBoxMesh(group, 0.036, 0.016, 0.018, steel, 0, 0.044, tz, geoms);
+    addBoxMesh(group, 0.036, 0.016, 0.018, steel, 0, -0.054, tz, geoms);
+  }
   return { group, chainStrip };
 }
 
@@ -398,13 +509,8 @@ export class WeaponSystem {
   }
 
   public cycleWeapon(delta: number): void {
-    const available = WEAPON_ORDER.filter((id) => this.unlocked[id]);
-    if (available.length <= 1) return;
-    const idx = available.indexOf(this.activeWeapon);
-    const step = delta >= 0 ? 1 : -1;
-    const nextIdx = (idx + step + available.length) % available.length;
-    const next = available[nextIdx];
-    if (next) {
+    const next = getNextUnlockedWeapon(this.activeWeapon, this.unlocked, delta);
+    if (next !== this.activeWeapon) {
       this.equip(next);
     }
   }
@@ -464,7 +570,7 @@ export class WeaponSystem {
       return true;
     }
 
-    // Shotgun: 7 pellets in a tight cone
+    // Shotgun: 7 pellets in a tight cone, capped at spec.damage (2) per zombie per shot
     this.recoilAmount = 1.0;
     this.muzzleFlashTimer = 0.085;
     this.soundEngine.playShotgunBlast();
@@ -472,7 +578,7 @@ export class WeaponSystem {
     this.tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
     this.tmpUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
 
-    let hitAny = false;
+    const pelletDirs: Vec3[] = [];
     for (let i = 0; i < spec.pellets; i++) {
       let angleX = 0;
       let angleY = 0;
@@ -489,20 +595,20 @@ export class WeaponSystem {
         .addScaledVector(this.tmpUp, angleY)
         .normalize();
 
-      const res = resolveOccludedHitscanShot(
-        origin,
-        { x: this.tmpDir.x, y: this.tmpDir.y, z: this.tmpDir.z },
-        spec.range,
-        spec.damage,
-        occlusion,
-        targets
-      );
-      if (res.hitZombieId) {
-        hitAny = true;
-      }
+      pelletDirs.push({ x: this.tmpDir.x, y: this.tmpDir.y, z: this.tmpDir.z });
     }
 
-    if (hitAny) {
+    const blast = resolveOccludedShotgunBlast(
+      origin,
+      pelletDirs,
+      spec.range,
+      SHOTGUN_PELLET_DAMAGE,
+      spec.damage,
+      occlusion,
+      targets
+    );
+
+    if (blast.hitZombieIds.length > 0) {
       this.soundEngine.playZombieHit();
       this.callbacks.onHitConfirm?.();
     }

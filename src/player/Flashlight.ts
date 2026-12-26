@@ -1,6 +1,7 @@
 // =========================================================================
 // Flashlight — Discrete handheld 3D flashlight attached to the FPS camera
-// Primary SpotLight with real-time 1024x1024 shadows + subtle proximity halo.
+// Primary SpotLight with real-time 2048x2048 shadows, subtle volumetric
+// beam cone, and soft proximity halo (RTX 5060 friendly).
 // =========================================================================
 import * as THREE from 'three';
 
@@ -26,6 +27,8 @@ export class Flashlight {
   private readonly spotLight: THREE.SpotLight;
   private readonly spotTarget: THREE.Object3D;
   private readonly haloLight: THREE.PointLight;
+  private readonly beamCone: THREE.Mesh;
+  private readonly beamMat: THREE.MeshBasicMaterial;
   private readonly lensMat: THREE.MeshBasicMaterial;
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly accentMat: THREE.MeshStandardMaterial;
@@ -98,6 +101,39 @@ export class Flashlight {
     lensMesh.receiveShadow = false;
     this.modelGroup.add(lensMesh);
 
+    // Subtle volumetric cone attached to the lens (soft vertex-color falloff)
+    const beamLength = 5.2;
+    const beamGeom = new THREE.ConeGeometry(1.15, beamLength, 24, 1, true);
+    const posAttr = beamGeom.attributes.position;
+    const colors = new Float32Array(posAttr.count * 3);
+    for (let i = 0; i < posAttr.count; i++) {
+      const y = posAttr.getY(i);
+      // ConeGeometry apex is at +beamLength/2 (bright), base at -beamLength/2 (fades to 0)
+      const t = Math.max(0, Math.min(1, (y + beamLength * 0.5) / beamLength));
+      const intensity = t * t;
+      colors[i * 3] = intensity;
+      colors[i * 3 + 1] = intensity;
+      colors[i * 3 + 2] = intensity;
+    }
+    beamGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    beamGeom.rotateX(-Math.PI / 2);
+    this.geometries.push(beamGeom);
+
+    this.beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3d1,
+      transparent: true,
+      opacity: 0.045,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    this.beamCone = new THREE.Mesh(beamGeom, this.beamMat);
+    this.beamCone.position.z = -0.14 - beamLength * 0.5;
+    this.beamCone.castShadow = false;
+    this.beamCone.receiveShadow = false;
+    this.modelGroup.add(this.beamCone);
+
     this.camera.add(this.modelGroup);
 
     // Primary SpotLight aligned forward from the player camera
@@ -111,12 +147,13 @@ export class Flashlight {
     );
     this.spotLight.position.set(0.16, -0.14, -0.48);
     this.spotLight.castShadow = true;
-    this.spotLight.shadow.mapSize.width = 1024;
-    this.spotLight.shadow.mapSize.height = 1024;
+    this.spotLight.shadow.mapSize.width = 2048;
+    this.spotLight.shadow.mapSize.height = 2048;
     this.spotLight.shadow.camera.near = 0.15;
     this.spotLight.shadow.camera.far = 25;
-    this.spotLight.shadow.bias = -0.0006;
-    this.spotLight.shadow.normalBias = 0.02;
+    this.spotLight.shadow.bias = -0.00035;
+    this.spotLight.shadow.normalBias = 0.018;
+    this.spotLight.shadow.radius = 2;
 
     this.spotTarget = new THREE.Object3D();
     this.spotTarget.position.set(0, -0.03, -8.0);
@@ -139,6 +176,7 @@ export class Flashlight {
     this.spotLight.intensity = on ? SPOT_INTENSITY : 0;
     this.haloLight.visible = on;
     this.haloLight.intensity = on ? HALO_INTENSITY : 0;
+    this.beamCone.visible = on;
     this.lensMat.color.setHex(on ? 0xfff5d6 : 0x202630);
   }
 
@@ -178,6 +216,7 @@ export class Flashlight {
       geom.dispose();
     }
     this.geometries.length = 0;
+    this.beamMat.dispose();
     this.lensMat.dispose();
     this.bodyMat.dispose();
     this.accentMat.dispose();

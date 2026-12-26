@@ -189,6 +189,10 @@ export class WeaponPickups {
     return this.pickups.map((p) => p.weaponId);
   }
 
+  public getSpawnPoints(): ReadonlyArray<{ x: number; z: number }> {
+    return this.pickups.map((p) => ({ x: p.x, z: p.z }));
+  }
+
   public getNearbyPrompt(playerPos: { x: number; y: number; z: number }): string | null {
     for (const p of this.pickups) {
       if (p.collected) continue;

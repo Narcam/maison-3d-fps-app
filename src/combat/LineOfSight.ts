@@ -23,6 +23,7 @@ export interface CombatNavQuery {
     z: number
   ): {
     blocksSight: boolean;
+    blocksVision?: boolean;
     doorId: string | null;
     doorBlocked: boolean;
   } | null;
@@ -41,6 +42,7 @@ export interface OrientedBoxBlocker {
   h: number;
   d: number;
   rotY: number; // Degrees
+  isTransparentWindow?: boolean;
 }
 
 export interface CombatOcclusionQuery {
@@ -56,11 +58,18 @@ export interface RayHitResult {
   kind: 'door' | 'window' | 'wall' | 'obstacle';
 }
 
+export type SoundOcclusionState = 'clear' | 'muffled_door' | 'blocked';
+
 const EPS = 1e-6;
 const WINDOW_ITEM_TYPES = new Set<string>([
   'window_unit',
   'fenetre_volets',
   'french_door',
+]);
+
+const TRANSPARENT_WINDOW_TYPES = new Set<string>([
+  'window_unit',
+  'fenetre_volets',
 ]);
 
 const reusableRaycaster = new THREE.Raycaster();
@@ -396,6 +405,94 @@ export function findNearestCombatObstacle(
   return best;
 }
 
+function isTransparentGlassMaterial(obj: THREE.Mesh): boolean {
+  const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+  return mats.some((m) => m.transparent && m.opacity < 0.85);
+}
+
+/**
+ * Checks whether a zombie has unobstructed visual line of sight to the player.
+ * Blocked by walls, partitions, high furniture, and closed doors.
+ * Transparent windows let sight pass through (while still blocking movement and combat).
+ */
+export function hasZombieVisualLineOfSight(
+  zombieEye: Vec3,
+  playerEye: Vec3,
+  query: CombatOcclusionQuery
+): boolean {
+  const dx = playerEye.x - zombieEye.x;
+  const dy = playerEye.y - zombieEye.y;
+  const dz = playerEye.z - zombieEye.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.05) return true;
+
+  // 1. Closed door check on NavGrid
+  if (query.navGrid.isBlockedByClosedDoor(zombieEye.x, zombieEye.z, playerEye.x, playerEye.z)) {
+    return false;
+  }
+
+  const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+  const maxCheckDist = Math.max(0.02, dist - 0.04);
+
+  // 2. Analytical closed-door plane check
+  const doorHit = findDoorPlaneHit(zombieEye, dir, maxCheckDist, query.doorSystem);
+  if (doorHit !== null && doorHit < maxCheckDist) {
+    return false;
+  }
+
+  // 3. NavGrid cell vision check (opaque walls, high furniture, closed doors; windows allowed)
+  const distXZ = Math.hypot(dx, dz);
+  const steps = Math.max(2, Math.ceil(distXZ / 0.1));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const sx = zombieEye.x + dx * t;
+    const sz = zombieEye.z + dz * t;
+    const cell = query.navGrid.getCellAtWorld(sx, sz);
+    if (!cell) continue;
+    if (cell.doorId !== null && cell.doorBlocked) {
+      return false;
+    }
+    if (i > 0 && i < steps && (cell.blocksVision ?? cell.blocksSight)) {
+      return false;
+    }
+  }
+
+  // 4. Analytical static blockers (skip transparent windows)
+  if (query.staticBlockers) {
+    for (const box of query.staticBlockers) {
+      if (box.isTransparentWindow) continue;
+      const hitDist = rayIntersectOrientedBox(zombieEye, dir, maxCheckDist, box);
+      if (hitDist !== null && hitDist < maxCheckDist) {
+        return false;
+      }
+    }
+  }
+
+  // 5. 3D scene mesh raycast (skip transparent glass / windows, block on opaque walls/doors/furniture)
+  if (query.obstacleRoots && query.obstacleRoots.length > 0) {
+    reusableOrigin.set(zombieEye.x, zombieEye.y, zombieEye.z);
+    reusableDir.set(dir.x, dir.y, dir.z);
+    reusableRaycaster.set(reusableOrigin, reusableDir);
+    reusableRaycaster.near = 0.02;
+    reusableRaycaster.far = maxCheckDist;
+
+    const hits = reusableRaycaster.intersectObjects(query.obstacleRoots, true);
+    for (const hit of hits) {
+      if (isIgnoredMesh(hit.object)) continue;
+      const itemType = hit.object.userData['itemType'];
+      if (typeof itemType === 'string' && TRANSPARENT_WINDOW_TYPES.has(itemType)) {
+        continue;
+      }
+      if (hit.object instanceof THREE.Mesh && isTransparentGlassMaterial(hit.object)) {
+        continue;
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /**
  * Returns true ONLY if the combat line between origin and target is completely
  * unobstructed by walls, partitions, solid furniture, closed doors, or closed
@@ -426,6 +523,106 @@ export function hasClearCombatLine(
   );
 
   return obstacle === null;
+}
+
+function isStructureWallObject(obj: THREE.Object3D): boolean {
+  let curr: THREE.Object3D | null = obj;
+  while (curr) {
+    const name = curr.name.toLowerCase();
+    if (
+      name.includes('fullonly') ||
+      name.includes('wall') ||
+      name.includes('rearhouse')
+    ) {
+      return true;
+    }
+    curr = curr.parent;
+  }
+  return false;
+}
+
+/**
+ * Classifies zombie groan audio occlusion between zombie and player:
+ * - 'blocked'      : separated by a wall, partition, or window -> silent
+ * - 'muffled_door' : separated only by a closed door (no wall) -> audible, low-pass muffled
+ * - 'clear'        : unobstructed line -> normal groan
+ */
+export function classifyZombieSoundOcclusion(
+  zombiePos: Vec3,
+  playerPos: Vec3,
+  query: CombatOcclusionQuery
+): SoundOcclusionState {
+  const dx = playerPos.x - zombiePos.x;
+  const dy = playerPos.y - zombiePos.y;
+  const dz = playerPos.z - zombiePos.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.05) return 'clear';
+
+  const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+  const maxCheckDist = Math.max(0.02, dist - 0.04);
+
+  // 1. NavGrid check for solid walls / partitions / windows (non-door cells)
+  const distXZ = Math.hypot(dx, dz);
+  const steps = Math.max(2, Math.ceil(distXZ / 0.1));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const sx = zombiePos.x + dx * t;
+    const sz = zombiePos.z + dz * t;
+    const cell = query.navGrid.getCellAtWorld(sx, sz);
+    if (cell && cell.blocksSight && cell.doorId === null) {
+      return 'blocked';
+    }
+  }
+
+  // 2. Analytical static blockers (windows / walls in tests)
+  if (query.staticBlockers) {
+    for (const box of query.staticBlockers) {
+      const hitDist = rayIntersectOrientedBox(zombiePos, dir, maxCheckDist, box);
+      if (hitDist !== null && hitDist < maxCheckDist) {
+        return 'blocked';
+      }
+    }
+  }
+
+  // 3. 3D scene raycast for walls, partitions, and windows (ignoring doors)
+  if (query.obstacleRoots && query.obstacleRoots.length > 0) {
+    reusableOrigin.set(zombiePos.x, zombiePos.y, zombiePos.z);
+    reusableDir.set(dir.x, dir.y, dir.z);
+    reusableRaycaster.set(reusableOrigin, reusableDir);
+    reusableRaycaster.near = 0.02;
+    reusableRaycaster.far = maxCheckDist;
+
+    const hits = reusableRaycaster.intersectObjects(query.obstacleRoots, true);
+    for (const hit of hits) {
+      if (isIgnoredMesh(hit.object)) continue;
+      if (typeof hit.object.userData['doorId'] === 'string') continue;
+
+      const itemType = hit.object.userData['itemType'];
+      if (typeof itemType === 'string') {
+        const lower = itemType.toLowerCase();
+        if (
+          WINDOW_ITEM_TYPES.has(itemType) ||
+          lower.includes('wall') ||
+          lower.includes('cloison') ||
+          lower.includes('partition')
+        ) {
+          return 'blocked';
+        }
+      } else if (isStructureWallObject(hit.object)) {
+        return 'blocked';
+      }
+    }
+  }
+
+  // 4. Closed door check (without wall -> muffled audible groan)
+  if (query.navGrid.isBlockedByClosedDoor(zombiePos.x, zombiePos.z, playerPos.x, playerPos.z)) {
+    return 'muffled_door';
+  }
+  if (findDoorPlaneHit(zombiePos, dir, maxCheckDist, query.doorSystem) !== null) {
+    return 'muffled_door';
+  }
+
+  return 'clear';
 }
 
 /**

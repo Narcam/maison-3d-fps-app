@@ -28,6 +28,7 @@ export interface NavCell {
   y: number;
   baseWalkable: boolean;
   blocksSight: boolean;
+  blocksVision: boolean;
   isInside: boolean;
   doorId: string | null;
   doorBlocked: boolean;
@@ -72,6 +73,19 @@ const SIGHT_BLOCKING_TYPES = new Set<string>([
   'partition_wall',
   'half_wall',
   'accent_wall',
+  'window_unit',
+  'fenetre_volets',
+]);
+
+const VISION_BLOCKING_TYPES = new Set<string>([
+  'wall_ext',
+  'wall_int',
+  'partition_wall',
+  'half_wall',
+  'accent_wall',
+]);
+
+const TRANSPARENT_WINDOW_TYPES = new Set<string>([
   'window_unit',
   'fenetre_volets',
 ]);
@@ -287,6 +301,7 @@ export class NavGrid {
           y,
           baseWalkable: true,
           blocksSight: false,
+          blocksVision: false,
           isInside,
           doorId: null,
           doorBlocked: false,
@@ -339,7 +354,11 @@ export class NavGrid {
     }
 
     const isSightBlocker = SIGHT_BLOCKING_TYPES.has(item.type);
+    const isWindow = TRANSPARENT_WINDOW_TYPES.has(item.type);
     const isThinFence = cls.kind === 'thin_fence';
+    const isVisionBlocker =
+      !isWindow &&
+      (VISION_BLOCKING_TYPES.has(item.type) || (!isThinFence && item.y + item.h >= 1.35));
     const effHw = isThinFence ? Math.max(hw, cls.minThickness * 0.5) : hw;
     const effHd = isThinFence ? Math.max(hd, cls.minThickness * 0.5) : hd;
     const margin = isSightBlocker || isThinFence ? WALL_MARGIN_M : FURNITURE_MARGIN_M;
@@ -349,6 +368,9 @@ export class NavGrid {
         cell.baseWalkable = false;
         if (isSightBlocker) {
           cell.blocksSight = true;
+        }
+        if (isVisionBlocker) {
+          cell.blocksVision = true;
         }
       }
     });

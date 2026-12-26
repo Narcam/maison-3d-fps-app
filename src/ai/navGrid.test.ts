@@ -339,30 +339,94 @@ describe('NavGrid & Lot 2A', () => {
     doorSystem.dispose();
   });
 
-  it('manages PlayerHealth with 100 fixed HP, no healing, and defeat at 0', () => {
+  it('manages PlayerHealth with 100 max HP, medkit heal capped at 100, and defeat at 0', () => {
     const health = new PlayerHealth();
     expect(health.hp).toBe(PLAYER_MAX_HP);
     expect(health.maxHp).toBe(100);
     expect(health.isDead).toBe(false);
 
-    // Healing / negative or zero damage must be ignored
-    const healAttempt = health.applyDamage(-20);
-    expect(healAttempt.applied).toBe(0);
+    // Negative damage must be ignored
+    const negDamage = health.applyDamage(-20);
+    expect(negDamage.applied).toBe(0);
     expect(health.hp).toBe(100);
+
+    // Healing at full HP does nothing
+    expect(health.heal(20)).toEqual({ healed: 0, hp: 100 });
 
     const hit1 = health.applyDamage(15);
     expect(hit1).toEqual({ applied: 15, hp: 85, defeated: false });
 
+    // Healing +20 caps at 100 PV
+    expect(health.heal(20)).toEqual({ healed: 15, hp: 100 });
+
     const lethal = health.applyDamage(200);
-    expect(lethal).toEqual({ applied: 85, hp: 0, defeated: true });
+    expect(lethal).toEqual({ applied: 100, hp: 0, defeated: true });
     expect(health.isDead).toBe(true);
 
-    // Extra damage while dead does nothing
+    // Extra damage or healing while dead does nothing
     const afterDeath = health.applyDamage(15);
     expect(afterDeath).toEqual({ applied: 0, hp: 0, defeated: true });
+    expect(health.heal(20)).toEqual({ healed: 0, hp: 0 });
 
     health.reset();
     expect(health.hp).toBe(100);
     expect(health.isDead).toBe(false);
+  });
+
+  it('marks window cells as non-walkable and combat-blocking while keeping blocksVision false', () => {
+    const plan = createHouseWithPoolAndDoorPlan();
+    plan.items.push({
+      id: 'win_test',
+      layer: 'plan',
+      type: 'window_unit',
+      name: 'Fenêtre test',
+      zone: 'Salon',
+      x: -3.0,
+      y: 0.9,
+      z: 2.0,
+      rotY: 0,
+      w: 1.8,
+      h: 1.2,
+      d: 0.2,
+      color: 'whiteFrame',
+      locked: false,
+      isRear: false,
+    });
+    const bounds = computePlayableBounds(plan);
+    const parent = new THREE.Group();
+    const doorSystem = new DoorSystem(parent, null, plan, createDefaultGameConfig(), true, bounds);
+    const navGrid = new NavGrid(plan, bounds, doorSystem, { cellSize: 0.35 });
+
+    // Remove the overlapping exterior wall segment at x=-3 by testing a dedicated standalone window plan
+    const windowOnlyPlan = createHouseWithPoolAndDoorPlan();
+    windowOnlyPlan.items = windowOnlyPlan.items.filter((i) => i.id !== 'wall_south_house');
+    windowOnlyPlan.items.push({
+      id: 'win_only',
+      layer: 'plan',
+      type: 'window_unit',
+      name: 'Fenêtre libre',
+      zone: 'Salon',
+      x: -3.0,
+      y: 0.9,
+      z: 2.0,
+      rotY: 0,
+      w: 1.8,
+      h: 1.2,
+      d: 0.2,
+      color: 'whiteFrame',
+      locked: false,
+      isRear: false,
+    });
+    const winGrid = new NavGrid(windowOnlyPlan, bounds, doorSystem, { cellSize: 0.35 });
+    const winCell = winGrid.getCellAtWorld(-3.0, 2.0);
+    expect(winCell).not.toBeNull();
+    expect(winCell?.baseWalkable).toBe(false);
+    expect(winCell?.blocksSight).toBe(true);
+    expect(winCell?.blocksVision).toBe(false);
+
+    const wallCell = navGrid.getCellAtWorld(0.0, -4.3);
+    expect(wallCell?.blocksVision).toBe(true);
+
+    doorSystem.dispose();
   });
 });

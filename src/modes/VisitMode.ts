@@ -9,6 +9,7 @@ export class VisitMode implements IGameMode {
   public readonly available = true;
 
   public onEnter(ctx: GameModeContext): void {
+    ctx.doorSystem.resetAllDoors();
     ctx.world.applyDayLighting();
   }
 

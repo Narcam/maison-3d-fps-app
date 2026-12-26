@@ -5,6 +5,10 @@
 // =========================================================================
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { PlanMaison } from '../contracts/planSchema.ts';
 import type { GameConfig, SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import { buildWorld, type BuiltWorld } from '../world/WorldBuilder.ts';
@@ -32,6 +36,8 @@ export interface CoreEngineCallbacks {
 export class CoreEngine {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly envRenderTarget: THREE.WebGLRenderTarget;
@@ -40,6 +46,8 @@ export class CoreEngine {
   private readonly modeManager: ModeManager;
   private readonly soundEngine: SoundEngine;
   private readonly callbacks: CoreEngineCallbacks;
+
+  private advancedEffectsEnabled = true;
 
   private world: BuiltWorld;
   private doorSystem: DoorSystem;
@@ -57,6 +65,8 @@ export class CoreEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
   };
 
   private constructor(
@@ -93,6 +103,18 @@ export class CoreEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     container.appendChild(this.renderer.domElement);
+
+    // Subtle procedural post-processing pipeline (RTX 5060 friendly)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.30, // gentle bloom strength
+      0.45, // soft radius
+      0.86  // high threshold so daylight never washes out
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     // Lightweight procedural environment map for realistic glass, metal & water reflections
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -281,6 +303,8 @@ export class CoreEngine {
 
   public startSession(modeId: GameModeId, spawnPreference: SpawnPreference): SafeSpawnPoint {
     this.soundEngine.unlock();
+    this.doorSystem.resetAllDoors();
+    this.clearDoorTarget();
     const spawn = this.teleportToSpawn(spawnPreference);
     this.sessionPlaying = true;
     this.modeManager.activate(modeId, this.createModeContext());
@@ -321,6 +345,7 @@ export class CoreEngine {
     this.controller.setActive(false);
     this.controller.exitPointerLock();
     this.clearDoorTarget();
+    this.doorSystem.resetAllDoors();
     this.modeManager.activate('visit', this.createModeContext());
   }
 
@@ -333,6 +358,14 @@ export class CoreEngine {
 
   public setMouseSensitivity(value: number): void {
     this.controller.setSensitivity(value);
+  }
+
+  public setAdvancedEffectsEnabled(enabled: boolean): void {
+    this.advancedEffectsEnabled = enabled;
+  }
+
+  public isAdvancedEffectsEnabled(): boolean {
+    return this.advancedEffectsEnabled;
   }
 
   public setPlayerName(name: string): void {
@@ -363,10 +396,15 @@ export class CoreEngine {
       const dt = Math.min(Math.max((now - this.lastTimestamp) / 1000, 0), 0.05);
       this.lastTimestamp = now;
       this.doorSystem.update(dt);
+      this.world.update(dt);
       this.controller.update(dt, this.physics);
       this.modeManager.update(dt, this.createModeContext());
       this.emitDoorTarget();
-      this.renderer.render(this.scene, this.camera);
+      if (this.advancedEffectsEnabled) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     };
     this.rafId = window.requestAnimationFrame(tick);
   }
@@ -382,6 +420,8 @@ export class CoreEngine {
     this.world.dispose();
     this.physics.dispose();
     this.envRenderTarget.dispose();
+    this.bloomPass.dispose();
+    this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

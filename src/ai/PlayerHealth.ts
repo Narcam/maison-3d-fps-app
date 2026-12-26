@@ -1,5 +1,5 @@
 // =========================================================================
-// PlayerHealth — Pure player HP model for Zombie Mode (100 PV, no healing)
+// PlayerHealth — Pure player HP model for Zombie Mode (100 PV, medkit +20)
 // =========================================================================
 
 export const PLAYER_MAX_HP = 100;
@@ -8,6 +8,11 @@ export interface DamageResult {
   applied: number;
   hp: number;
   defeated: boolean;
+}
+
+export interface HealResult {
+  healed: number;
+  hp: number;
 }
 
 export class PlayerHealth {
@@ -43,6 +48,19 @@ export class PlayerHealth {
       applied: prev - next,
       hp: this.currentHp,
       defeated: this.currentHp === 0,
+    };
+  }
+
+  public heal(amount: number): HealResult {
+    if (!Number.isFinite(amount) || amount <= 0 || this.currentHp <= 0 || this.currentHp >= this.maxHp) {
+      return { healed: 0, hp: this.currentHp };
+    }
+    const prev = this.currentHp;
+    const next = Math.min(this.maxHp, Math.round(prev + amount));
+    this.currentHp = next;
+    return {
+      healed: next - prev,
+      hp: this.currentHp,
     };
   }
 

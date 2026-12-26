@@ -8,29 +8,68 @@ const STORAGE_VOLUME_KEY = 'maison3d_audio_volume';
 const STORAGE_MUTED_KEY = 'maison3d_audio_muted';
 const STORAGE_MUSIC_MUTED_KEY = 'maison3d_music_muted';
 const DEFAULT_VOLUME = 0.6;
-const ZOMBIE_MUSIC_STEP_S = 60 / 116 / 2; // 8th-note grid at ~116 BPM
+const ZOMBIE_MUSIC_STEP_S = 60 / 118 / 2; // 8th-note grid at ~118 BPM
 const ZOMBIE_MUSIC_GAIN = 0.24;
 
-// D harmonic minor frequencies for a spooky-playful zombie loop
+// 64-step (Motif A + Motif B) D harmonic minor spooky-playful zombie loop
 const BASS_LINE_HZ: readonly number[] = [
+  // Motif A (steps 0-31): bouncy pizzicato bass
   146.83, 0, 174.61, 0, 164.81, 0, 138.59, 0,
   146.83, 0, 220.0, 0, 207.65, 196.0, 174.61, 0,
   116.54, 0, 146.83, 0, 110.0, 0, 138.59, 0,
-  146.83, 0, 110.0, 0, 146.83, 0, 0, 0,
+  146.83, 0, 110.0, 0, 146.83, 0, 138.59, 0,
+  // Motif B (steps 32-63): playful chromatic creep & turnaround
+  146.83, 0, 164.81, 0, 174.61, 0, 185.0, 0,
+  196.0, 0, 174.61, 0, 164.81, 0, 146.83, 0,
+  116.54, 0, 110.0, 0, 103.83, 0, 110.0, 0,
+  138.59, 0, 146.83, 0, 110.0, 0, 138.59, 0,
 ];
 
+// Quirky off-beat organ / harpsichord stabs (64 steps)
 const ORGAN_STABS_HZ: ReadonlyArray<readonly number[] | null> = [
+  // A
   null, [293.66, 349.23, 440.0], null, null,
   null, [277.18, 329.63, 415.3], null, [293.66, 349.23],
   null, [233.08, 293.66, 349.23], null, null,
   null, [220.0, 277.18, 329.63], null, [233.08, 293.66],
+  // A'
+  null, [293.66, 349.23, 440.0], null, null,
+  null, [261.63, 311.13, 392.0], null, [293.66, 349.23],
+  null, [233.08, 293.66, 349.23], null, null,
+  null, [220.0, 277.18, 329.63], null, null,
+  // B (diminished quirky chords)
+  null, [293.66, 349.23, 415.3], null, [293.66, 349.23],
+  null, [261.63, 329.63, 392.0], null, null,
+  null, [233.08, 277.18, 349.23], null, [233.08, 293.66],
+  null, [220.0, 277.18, 329.63], null, [277.18, 349.23],
+  // B' turnaround
+  null, [293.66, 349.23, 440.0], null, null,
+  null, [233.08, 293.66, 349.23], null, [220.0, 277.18, 329.63],
+  null, [277.18, 329.63, 415.3], null, null,
+  null, [293.66, 349.23, 440.0], null, null,
+];
+
+// Mischievous staccato melody line (64 steps)
+const MELODY_LINE_HZ: readonly number[] = [
+  // Motif A
+  0, 0, 587.33, 0, 698.46, 659.25, 587.33, 0,
+  554.37, 0, 587.33, 0, 0, 0, 440.0, 0,
+  466.16, 0, 587.33, 0, 554.37, 523.25, 440.0, 0,
+  587.33, 0, 0, 0, 0, 0, 0, 0,
+  // Motif B
+  698.46, 659.25, 587.33, 0, 783.99, 0, 698.46, 0,
+  659.25, 0, 587.33, 554.37, 587.33, 0, 0, 0,
+  466.16, 440.0, 415.3, 0, 440.0, 0, 554.37, 0,
+  587.33, 0, 698.46, 0, 587.33, 0, 0, 0,
 ];
 
 const THEREMIN_CUES: Readonly<Record<number, { fromHz: number; toHz: number; dur: number }>> = {
   0: { fromHz: 587.33, toHz: 698.46, dur: 0.72 },
-  8: { fromHz: 659.25, toHz: 554.37, dur: 0.65 },
-  16: { fromHz: 698.46, toHz: 466.16, dur: 0.85 },
-  24: { fromHz: 554.37, toHz: 587.33, dur: 0.9 },
+  12: { fromHz: 659.25, toHz: 554.37, dur: 0.65 },
+  24: { fromHz: 698.46, toHz: 466.16, dur: 0.85 },
+  32: { fromHz: 554.37, toHz: 880.0, dur: 0.8 },
+  44: { fromHz: 830.61, toHz: 587.33, dur: 0.75 },
+  56: { fromHz: 554.37, toHz: 587.33, dur: 0.92 },
 };
 
 function readStorage(key: string): string | null {
@@ -204,7 +243,7 @@ export class SoundEngine {
       const step = this.musicStep % BASS_LINE_HZ.length;
       const t = this.musicNextTime;
 
-      // 1. Bouncy pizzicato bass in minor
+      // 1. Bouncy pizzicato bass in D harmonic minor
       const bassHz = BASS_LINE_HZ[step] ?? 0;
       if (bassHz > 0) {
         this.playBassPizzicato(bassHz, t);
@@ -216,15 +255,93 @@ export class SoundEngine {
         this.playOrganStab(stab, t);
       }
 
-      // 3. Playful spooky theremin glissando with vibrato
+      // 3. Mischievous staccato melody line (Motif A + Motif B)
+      const melHz = MELODY_LINE_HZ[step] ?? 0;
+      if (melHz > 0) {
+        this.playMelodyNote(melHz, t);
+      }
+
+      // 4. Playful spooky theremin glissando responses
       const cue = THEREMIN_CUES[step];
       if (cue) {
         this.playThereminGliss(cue.fromHz, cue.toHz, cue.dur, t);
       }
 
+      // 5. Light quirky percussion (woodblock & shaker)
+      const beatMod = step % 8;
+      if (beatMod === 0 || beatMod === 4 || (step >= 32 && beatMod === 6)) {
+        this.playWoodblock(beatMod === 0, t);
+      }
+      if (step % 2 === 1) {
+        this.playShaker(t);
+      }
+
       this.musicStep++;
       this.musicNextTime += ZOMBIE_MUSIC_STEP_S;
     }
+  }
+
+  private playMelodyNote(freq: number, startTime: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1650, startTime);
+    filter.frequency.exponentialRampToValueAtTime(620, startTime + 0.14);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.095, startTime + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.16);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + 0.17);
+  }
+
+  private playWoodblock(accent: boolean, startTime: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    const base = accent ? 920 : 760;
+    osc.frequency.setValueAtTime(base, startTime);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.62, startTime + 0.045);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(accent ? 0.11 : 0.07, startTime + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.055);
+
+    osc.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + 0.06);
+  }
+
+  private playShaker(startTime: number): void {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(5500, startTime);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.04, startTime + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.048);
+
+    noise.connect(hp);
+    hp.connect(gain);
+    gain.connect(this.musicGain);
+    noise.start(startTime);
+    noise.stop(startTime + 0.055);
   }
 
   private playBassPizzicato(freq: number, startTime: number): void {
@@ -376,7 +493,12 @@ export class SoundEngine {
     noise.stop(now + 0.16);
   }
 
-  public playZombieGroan(distanceMeters: number, pan: number, variant: number): void {
+  public playZombieGroan(
+    distanceMeters: number,
+    pan: number,
+    variant: number,
+    muffled = false
+  ): void {
     if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
     const maxDist = 18;
     if (distanceMeters > maxDist) return;
@@ -410,9 +532,10 @@ export class SoundEngine {
     f2.frequency.setValueAtTime(760 + (variant % 3) * 60, now);
     f2.Q.value = 2.5;
 
+    const peakGain = (muffled ? 0.16 : 0.22) * distGain;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.22 * distGain, now + 0.08);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.08);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     osc.connect(f1);
@@ -420,13 +543,24 @@ export class SoundEngine {
     f1.connect(gain);
     f2.connect(gain);
 
+    // Low-pass muffling when heard through a closed door
+    let outNode: AudioNode = gain;
+    if (muffled) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(360, now);
+      lp.Q.value = 0.85;
+      gain.connect(lp);
+      outNode = lp;
+    }
+
     if (typeof this.ctx.createStereoPanner === 'function') {
       const panner = this.ctx.createStereoPanner();
       panner.pan.setValueAtTime(Math.min(1, Math.max(-1, pan)), now);
-      gain.connect(panner);
+      outNode.connect(panner);
       panner.connect(this.masterGain);
     } else {
-      gain.connect(this.masterGain);
+      outNode.connect(this.masterGain);
     }
 
     osc.start(now);
@@ -831,6 +965,29 @@ export class SoundEngine {
       gain.connect(this.masterGain);
       osc.start(t);
       osc.stop(t + 0.18);
+    });
+  }
+
+  public playMedkitHeal(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const freqs = [523.25, 659.25, 783.99, 1046.5];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + idx * 0.065;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.14, t + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.30);
     });
   }
 

@@ -16,6 +16,7 @@ const BASE_MOUSE_RAD_PER_PX = 0.0022;
 const WALK_SPEED_MPS = 3.4;
 const SPRINT_SPEED_MPS = 5.6;
 const JUMP_VELOCITY_MPS = 6.2;
+const WHEEL_COOLDOWN_MS = 65;
 
 export interface FpsControllerCallbacks {
   onLockChange?: (locked: boolean) => void;
@@ -49,6 +50,7 @@ export class FpsController {
   private pointerLocked = false;
   private moving = false;
   private sprinting = false;
+  private lastWheelTimeMs = 0;
 
   private readonly handleKeyDown = (ev: KeyboardEvent): void => {
     if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'ArrowDown' || ev.code === 'ArrowLeft' || ev.code === 'ArrowRight') {
@@ -92,9 +94,13 @@ export class FpsController {
 
   private readonly handleWheel = (ev: WheelEvent): void => {
     if (!this.active || !this.pointerLocked) return;
-    if (Math.abs(ev.deltaY) < 1) return;
+    const rawDelta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (Math.abs(rawDelta) < 0.01) return;
     ev.preventDefault();
-    this.callbacks.onWeaponCycle?.(ev.deltaY > 0 ? 1 : -1);
+    const now = performance.now();
+    if (now - this.lastWheelTimeMs < WHEEL_COOLDOWN_MS) return;
+    this.lastWheelTimeMs = now;
+    this.callbacks.onWeaponCycle?.(rawDelta > 0 ? 1 : -1);
   };
 
   private readonly handleMouseMove = (ev: MouseEvent): void => {
@@ -131,7 +137,7 @@ export class FpsController {
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousedown', this.handleMouseDown);
     document.addEventListener('mouseup', this.handleMouseUp);
-    document.addEventListener('wheel', this.handleWheel, { passive: false });
+    window.addEventListener('wheel', this.handleWheel, { passive: false });
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
@@ -268,7 +274,7 @@ export class FpsController {
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousedown', this.handleMouseDown);
     document.removeEventListener('mouseup', this.handleMouseUp);
-    document.removeEventListener('wheel', this.handleWheel);
+    window.removeEventListener('wheel', this.handleWheel);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }

@@ -17,6 +17,7 @@ export interface HudCallbacks {
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
+  onToggleAdvancedEffects: () => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -100,6 +101,7 @@ export class HudManager {
   private readonly volumeValue = getEl<HTMLElement>('volume-value');
   private readonly btnToggleMute = getEl<HTMLButtonElement>('btn-toggle-mute');
   private readonly btnToggleMusicMute = getEl<HTMLButtonElement>('btn-toggle-music-mute');
+  private readonly btnToggleFx = getEl<HTMLButtonElement>('btn-toggle-fx');
   private readonly pauseSpawnInterior = getEl<HTMLButtonElement>('pause-spawn-interior');
   private readonly pauseSpawnTerrace = getEl<HTMLButtonElement>('pause-spawn-terrace');
   private readonly btnResume = getEl<HTMLButtonElement>('btn-resume');
@@ -184,6 +186,10 @@ export class HudManager {
       callbacks.onToggleMusicMute();
     });
 
+    this.btnToggleFx.addEventListener('click', () => {
+      callbacks.onToggleAdvancedEffects();
+    });
+
     this.btnFatalReload.addEventListener('click', () => {
       window.location.reload();
     });
@@ -229,6 +235,10 @@ export class HudManager {
     this.volumeValue.textContent = muted ? 'Muet' : `${pct} %`;
     this.btnToggleMute.textContent = muted ? 'Activer le son' : 'Muet';
     this.btnToggleMusicMute.textContent = musicMuted ? 'Musique OFF' : 'Musique ON';
+  }
+
+  public setAdvancedEffectsState(enabled: boolean): void {
+    this.btnToggleFx.textContent = enabled ? 'Activés' : 'Désactivés';
   }
 
   public setDoorPrompt(text: string | null): void {
