@@ -1,0 +1,211 @@
+// =========================================================================
+// FpsController — Pointer Lock + KeyboardEvent.code (AZERTY ZQSD & arrows)
+// Uses Rapier3D KinematicCharacterController for collisions, stairs & gravity
+// =========================================================================
+import * as THREE from 'three';
+import {
+  GRAVITY_MPS2,
+  PLAYER_EYE_HEIGHT,
+  type PhysicsWorld,
+} from '../physics/PhysicsWorld.ts';
+
+const MAX_DELTA_S = 0.05;
+const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
+const BASE_MOUSE_RAD_PER_PX = 0.0022;
+const WALK_SPEED_MPS = 3.4;
+const SPRINT_SPEED_MPS = 5.6;
+const JUMP_VELOCITY_MPS = 6.2;
+
+export interface FpsControllerCallbacks {
+  onLockChange?: (locked: boolean) => void;
+  onActionKey?: () => void;
+}
+
+export class FpsController {
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly domElement: HTMLElement;
+  private readonly callbacks: FpsControllerCallbacks;
+
+  private readonly keysDown = new Set<string>();
+  private readonly forwardVec = new THREE.Vector3();
+  private readonly rightVec = new THREE.Vector3();
+  private readonly moveDir = new THREE.Vector3();
+
+  private yaw = 0;
+  private pitch = 0;
+  private verticalVelocity = 0;
+  private grounded = true;
+  private bobTimer = 0;
+  private sensitivity = 1.0;
+  private active = false;
+  private pointerLocked = false;
+
+  private readonly handleKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'ArrowDown' || ev.code === 'ArrowLeft' || ev.code === 'ArrowRight') {
+      if (this.active) ev.preventDefault();
+    }
+    this.keysDown.add(ev.code);
+    if (ev.code === 'KeyE' && this.active && this.pointerLocked && !ev.repeat) {
+      this.callbacks.onActionKey?.();
+    }
+  };
+
+  private readonly handleKeyUp = (ev: KeyboardEvent): void => {
+    this.keysDown.delete(ev.code);
+  };
+
+  private readonly handleBlur = (): void => {
+    this.keysDown.clear();
+  };
+
+  private readonly handleMouseMove = (ev: MouseEvent): void => {
+    if (!this.active || !this.pointerLocked) return;
+    const scale = BASE_MOUSE_RAD_PER_PX * this.sensitivity;
+    this.yaw -= ev.movementX * scale;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - ev.movementY * scale, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+    this.applyCameraRotation();
+  };
+
+  private readonly handlePointerLockChange = (): void => {
+    this.pointerLocked = document.pointerLockElement === this.domElement;
+    if (!this.pointerLocked) {
+      this.keysDown.clear();
+    }
+    this.callbacks.onLockChange?.(this.pointerLocked);
+  };
+
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    domElement: HTMLElement,
+    callbacks: FpsControllerCallbacks = {}
+  ) {
+    this.camera = camera;
+    this.domElement = domElement;
+    this.callbacks = callbacks;
+
+    this.camera.rotation.order = 'YXZ';
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('mousemove', this.handleMouseMove);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+  }
+
+  public setSensitivity(value: number): void {
+    this.sensitivity = THREE.MathUtils.clamp(value, 0.1, 4.0);
+  }
+
+  public setActive(active: boolean): void {
+    this.active = active;
+    if (!active) {
+      this.keysDown.clear();
+      this.verticalVelocity = 0;
+    }
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  public requestPointerLock(): void {
+    if (document.pointerLockElement !== this.domElement) {
+      const result = this.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          // Browser may reject lock if user pressed Escape very quickly.
+        });
+      }
+    }
+  }
+
+  public exitPointerLock(): void {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+    }
+  }
+
+  public resetPose(x: number, y: number, z: number, yawRad: number): void {
+    this.yaw = yawRad;
+    this.pitch = 0;
+    this.verticalVelocity = 0;
+    this.grounded = true;
+    this.bobTimer = 0;
+    this.camera.position.set(x, y + PLAYER_EYE_HEIGHT, z);
+    this.applyCameraRotation();
+  }
+
+  private applyCameraRotation(): void {
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+  }
+
+  public update(rawDt: number, physics: PhysicsWorld): void {
+    const dt = Math.min(Math.max(rawDt, 0), MAX_DELTA_S);
+    if (!this.active || !this.pointerLocked || dt === 0) {
+      return;
+    }
+
+    const forwardInput =
+      (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp') ? 1 : 0) -
+      (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown') ? 1 : 0);
+    const rightInput =
+      (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight') ? 1 : 0) -
+      (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft') ? 1 : 0);
+
+    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    this.moveDir.set(0, 0, 0);
+    this.moveDir.addScaledVector(this.forwardVec, forwardInput);
+    this.moveDir.addScaledVector(this.rightVec, rightInput);
+
+    const isMoving = this.moveDir.lengthSq() > 0;
+    if (isMoving) {
+      this.moveDir.normalize();
+    }
+
+    const isSprinting = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const speed = isSprinting ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
+
+    if (this.grounded) {
+      if (this.keysDown.has('Space')) {
+        this.verticalVelocity = JUMP_VELOCITY_MPS;
+        this.grounded = false;
+      } else {
+        this.verticalVelocity = -0.5;
+      }
+    } else {
+      this.verticalVelocity = Math.max(-24, this.verticalVelocity - GRAVITY_MPS2 * dt);
+    }
+
+    const res = physics.movePlayer({
+      x: this.moveDir.x * speed * dt,
+      y: this.verticalVelocity * dt,
+      z: this.moveDir.z * speed * dt,
+    });
+    this.grounded = res.grounded;
+
+    // Subtle walking head-bob
+    let bobOffsetY = 0;
+    if (isMoving && this.grounded) {
+      this.bobTimer += dt * (isSprinting ? 12.5 : 8.5);
+      bobOffsetY = Math.sin(this.bobTimer) * (isSprinting ? 0.032 : 0.018);
+    } else {
+      this.bobTimer = 0;
+    }
+
+    this.camera.position.set(
+      res.position.x,
+      res.position.y + PLAYER_EYE_HEIGHT + bobOffsetY,
+      res.position.z
+    );
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('mousemove', this.handleMouseMove);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+  }
+}

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://localhost:5176 http://localhost:5176 data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self';"
+  />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>Maison 3D — Visite &amp; Survie</title>
+</head>
+<body>
+  <div id="canvas-container" class="viewport"></div>
+
+  <!-- Réticule central discret en jeu -->
+  <div id="crosshair" class="crosshair hidden" aria-hidden="true"></div>
+
+  <!-- Rappel compact en jeu -->
+  <div id="in-game-hint" class="in-game-hint hidden" role="status" aria-live="polite">
+    <span><strong>ZQSD</strong> / Flèches : bouger</span>
+    <span><strong>Shift</strong> : courir</span>
+    <span><strong>Espace</strong> : sauter</span>
+    <span><strong>Échap</strong> : menu</span>
+  </div>
+
+  <!-- Notification brève -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Écran d'accueil -->
+  <main id="welcome-overlay" class="overlay">
+    <section class="panel welcome-card" aria-labelledby="welcome-title">
+      <header class="card-header">
+        <div>
+          <h1 id="welcome-title">Maison 3D</h1>
+          <p class="subtitle">Promenade à hauteur d'œil dans votre maison</p>
+        </div>
+        <span id="plan-status-badge" class="badge badge-demo">Plan de démonstration</span>
+      </header>
+
+      <div class="plan-meta">
+        <span id="plan-name-label">Chargement du plan…</span>
+        <div class="plan-actions">
+          <button id="btn-reload-plan" type="button" class="btn btn-secondary btn-sm">Recharger le plan</button>
+          <button id="btn-import-plan" type="button" class="btn btn-secondary btn-sm">Importer un fichier</button>
+          <input id="plan-file-input" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+
+      <div class="section">
+        <h2 class="section-title">Choisir un mode</h2>
+        <div class="choice-grid">
+          <button id="mode-visit-btn" type="button" class="choice-card active" data-mode="visit">
+            <span class="choice-title">Visite libre — Jour</span>
+            <span class="choice-desc">Lumière naturelle, visite calme de toute la maison et du jardin.</span>
+          </button>
+          <button id="mode-zombie-btn" type="button" class="choice-card disabled" disabled aria-disabled="true">
+            <span class="choice-title">Mode Zombie — Nuit <span class="badge badge-phase">Phase 2</span></span>
+            <span class="choice-desc">Lampe torche, 10 zombies, 4 armes et chronomètre.</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2 class="section-title">Point de départ</h2>
+        <div class="segmented" role="radiogroup" aria-label="Point de départ">
+          <button id="spawn-interior-btn" type="button" class="seg-btn active" data-spawn="interior">Salon / Intérieur</button>
+          <button id="spawn-terrace-btn" type="button" class="seg-btn" data-spawn="terrace">Terrasse / Extérieur</button>
+        </div>
+      </div>
+
+      <p id="welcome-error" class="error-banner hidden" role="alert"></p>
+
+      <button id="btn-start" type="button" class="btn btn-primary btn-lg" disabled>
+        Préparation de la maison…
+      </button>
+
+      <p class="controls-note">
+        Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Regarder : souris · Pause : <strong>Échap</strong>
+      </p>
+    </section>
+  </main>
+
+  <!-- Menu Pause -->
+  <div id="pause-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+    <section class="panel pause-card">
+      <h2 id="pause-title">Pause</h2>
+      <p class="subtitle">Reprenez votre visite ou ajustez vos préférences.</p>
+
+      <div class="section">
+        <label class="slider-row" for="sensitivity-slider">
+          <span>Sensibilité de la souris</span>
+          <strong id="sensitivity-value">1,0</strong>
+        </label>
+        <input id="sensitivity-slider" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
+      </div>
+
+      <div class="section">
+        <span class="section-title">Se déplacer vers</span>
+        <div class="btn-row">
+          <button id="pause-spawn-interior" type="button" class="btn btn-secondary">Salon / Intérieur</button>
+          <button id="pause-spawn-terrace" type="button" class="btn btn-secondary">Terrasse / Extérieur</button>
+        </div>
+      </div>
+
+      <div class="pause-actions">
+        <button id="btn-resume" type="button" class="btn btn-primary">Reprendre la visite</button>
+        <button id="btn-back-home" type="button" class="btn btn-ghost">Retour à l'accueil</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Écran d'erreur critique -->
+  <div id="fatal-error" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="fatal-title">
+    <section class="panel pause-card">
+      <h2 id="fatal-title">Impossible de démarrer la visite</h2>
+      <p id="fatal-message" class="subtitle">Une erreur est survenue lors du chargement 3D.</p>
+      <button id="btn-fatal-reload" type="button" class="btn btn-primary">Recharger la page</button>
+    </section>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
