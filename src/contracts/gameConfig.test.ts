@@ -52,6 +52,7 @@ describe('CD-02 gameConfigSchema', () => {
         front_door_1: {
           label: 'Porte entrée',
           hingeSide: 'right',
+          swingSign: -1,
           openAngleDeg: 100,
           kind: 'swing',
           defaultOpen: false,
@@ -69,6 +70,7 @@ describe('CD-02 gameConfigSchema', () => {
           h: 2.04,
           d: 0.05,
           hingeSide: 'left',
+          swingSign: -1,
           openAngleDeg: 95,
           color: 'ceramicWhite',
         },
@@ -104,6 +106,42 @@ describe('CD-02 gameConfigSchema', () => {
     expect(() =>
       parseGameConfig({
         ...base,
+        openingOverrides: {
+          plan_42: {
+            hingeSide: 'right',
+            swingSign: 2,
+            openAngleDeg: 95,
+            kind: 'swing',
+            defaultOpen: false,
+          },
+        },
+      })
+    ).toThrow();
+    expect(() =>
+      parseGameConfig({
+        ...base,
+        interiorDoors: [
+          {
+            id: 'door_bad',
+            label: 'Porte invalide',
+            x: 0,
+            y: 0,
+            z: 0,
+            rotY: 0,
+            w: 0.8,
+            h: 2.04,
+            d: 0.1,
+            hingeSide: 'left',
+            swingSign: 0,
+            openAngleDeg: 95,
+            color: 'ceramicWhite',
+          },
+        ],
+      })
+    ).toThrow();
+    expect(() =>
+      parseGameConfig({
+        ...base,
         highScores: [
           {
             id: 'bad',
@@ -121,18 +159,46 @@ describe('CD-02 gameConfigSchema', () => {
 });
 
 describe('classifyPlanItemCollider', () => {
-  it('marks all 6 opening types as passthrough in Lot 1A', () => {
+  it('marks the 5 dynamic opening types and keeps porte_placard_double static', () => {
+    expect(OPENING_ITEM_TYPES.size).toBe(5);
+    expect(OPENING_ITEM_TYPES.has('porte_placard_double')).toBe(false);
     for (const type of OPENING_ITEM_TYPES) {
       expect(classifyPlanItemCollider(makeItem({ type }))).toEqual({
-        kind: 'opening_passthrough',
+        kind: 'opening_dynamic',
       });
     }
+    expect(classifyPlanItemCollider(makeItem({ type: 'porte_placard_double' }))).toEqual({
+      kind: 'box',
+    });
     const demo = createDemoPlan();
     const demoOpenings = demo.items.filter((i) => OPENING_ITEM_TYPES.has(i.type));
     expect(demoOpenings.length).toBeGreaterThanOrEqual(1);
     expect(classifyPlanItemCollider(demoOpenings[0]!)).toEqual({
-      kind: 'opening_passthrough',
+      kind: 'opening_dynamic',
     });
+  });
+
+  it('validates the 5 exact white interior doors with hingeSide and swingSign', () => {
+    const base = createDefaultGameConfig();
+    const fiveDoors = {
+      ...base,
+      interiorDoors: [
+        { id: 'door_wc', label: 'Porte WC', x: 3.725, y: 0, z: -8.21, w: 0.75, h: 2.04, d: 0.12, rotY: 0, hingeSide: 'right', swingSign: -1, openAngleDeg: 95, color: 'ceramicWhite' },
+        { id: 'door_sdb', label: 'Porte SDB', x: 4.87, y: 0, z: -10.175, w: 0.85, h: 2.04, d: 0.10, rotY: 90, hingeSide: 'left', swingSign: -1, openAngleDeg: 95, color: 'ceramicWhite' },
+        { id: 'door_ch_parentale', label: 'Porte Ch. Parentale', x: 4.87, y: 0, z: -12.025, w: 0.95, h: 2.04, d: 0.10, rotY: 90, hingeSide: 'left', swingSign: -1, openAngleDeg: 95, color: 'ceramicWhite' },
+        { id: 'door_ch_fille_1', label: 'Porte Ch. fille 1', x: 5.97, y: 0, z: -7.55, w: 0.80, h: 2.04, d: 0.10, rotY: 90, hingeSide: 'left', openAngleDeg: 95, color: 'ceramicWhite' },
+        { id: 'door_ch_fille_2', label: 'Porte Ch. fille 2', x: 5.97, y: 0, z: -12.05, w: 0.80, h: 2.04, d: 0.10, rotY: 90, hingeSide: 'left', openAngleDeg: 95, color: 'ceramicWhite' },
+      ],
+    };
+    const parsed = parseGameConfig(fiveDoors);
+    expect(parsed.interiorDoors.map((d) => d.id)).toEqual([
+      'door_wc',
+      'door_sdb',
+      'door_ch_parentale',
+      'door_ch_fille_1',
+      'door_ch_fille_2',
+    ]);
+    expect(parsed.interiorDoors[0]?.swingSign).toBe(-1);
   });
 
   it('enforces pool blocker height, thin fence thickness, and trimesh stairs/slopes', () => {

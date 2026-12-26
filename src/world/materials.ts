@@ -6,6 +6,147 @@ import * as THREE from 'three';
 export const TILE_SIZE_M = 0.60;
 
 /**
+ * Deterministic PRNG (Mulberry32) so procedural textures are reproducible.
+ */
+function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Safely creates a 2D canvas in the browser; returns null in headless Node tests.
+ */
+function createSafeCanvas(
+  w: number,
+  h: number
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return { canvas, ctx: canvas.getContext('2d') };
+}
+
+function makeCanvasTexture(
+  canvas: HTMLCanvasElement,
+  colorSpace: THREE.ColorSpace,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = colorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  return tex;
+}
+
+function createPlasterBumpTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const rng = createSeededRng(1013);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2400; i++) {
+      const v = Math.floor(110 + rng() * 36);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      const s = rng() > 0.7 ? 3 : 2;
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), s, s);
+    }
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, 4, 4);
+}
+
+function createTileBumpTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const rng = createSeededRng(2027);
+    ctx.fillStyle = '#dcdcdc';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 500; i++) {
+      const v = Math.floor(210 + rng() * 26);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 6, 6);
+    }
+    ctx.strokeStyle = '#383838';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(0, 0, 256, 256);
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, 1, 1);
+}
+
+function createTileRoughnessTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const rng = createSeededRng(3031);
+    ctx.fillStyle = '#8a8a8a';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 400; i++) {
+      const v = Math.floor(124 + rng() * 34);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 8, 8);
+    }
+    ctx.strokeStyle = '#e8e8e8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(0, 0, 256, 256);
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, 1, 1);
+}
+
+function createWoodPlankBumpTexture(rows: number, repeatX: number, repeatY: number): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const rng = createSeededRng(4049 + rows);
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(0, 0, 256, 256);
+    const rh = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let g = 0; g < 18; g++) {
+        const v = Math.floor(180 + rng() * 35);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, r * rh + rng() * rh, 256, 1.5);
+      }
+      ctx.fillStyle = '#303030';
+      ctx.fillRect(0, r * rh, 256, 2);
+      const jx = Math.floor(((r * 97) % 200) + 28);
+      ctx.fillRect(jx, r * rh, 2, rh);
+    }
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, repeatX, repeatY);
+}
+
+function createLawnBumpTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas, ctx } = created;
+  if (ctx) {
+    const rng = createSeededRng(5051);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1800; i++) {
+      const v = Math.floor(90 + rng() * 90);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.floor(rng() * 256), Math.floor(rng() * 256), 2, 4);
+    }
+  }
+  return makeCanvasTexture(canvas, THREE.NoColorSpace, 8, 6);
+}
+
+/**
  * Computes world-scale BoxGeometry UVs so each tile spans exactly tileSize meters
  * on every face without cloning textures (works for unilateral resizing).
  */
@@ -37,11 +178,10 @@ export function applyBoxTileUVs(
   uv.needsUpdate = true;
 }
 
-function createTileTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createTileTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     // Matte warm taupe-grey 60x60 porcelain tile with subtle grain and fine grout
     ctx.fillStyle = '#706f6b';
@@ -56,18 +196,14 @@ function createTileTexture(): THREE.CanvasTexture {
     ctx.lineWidth = 3;
     ctx.strokeRect(0, 0, 256, 256);
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   // Strictly 1 tile = 1 UV unit; real-world 0.60 m scaling is applied via mesh UVs
-  tex.repeat.set(1, 1);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 1, 1);
 }
 
-function createDeckTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
+function createDeckTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(512, 512);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#9c7b5c';
     ctx.fillRect(0, 0, 512, 512);
@@ -81,52 +217,42 @@ function createDeckTexture(): THREE.CanvasTexture {
       ctx.fillRect(0, i * ph, 512, 2);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 2.5);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 3, 2.5);
 }
 
-function createLawnTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createLawnTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
+    const rng = createSeededRng(7331);
     ctx.fillStyle = '#5d8c46';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 1200; i++) {
       ctx.fillStyle = i % 2 ? 'rgba(130, 185, 85, 0.16)' : 'rgba(60, 100, 40, 0.14)';
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, 4, 4);
+      ctx.fillRect(rng() * 256, rng() * 256, 4, 4);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 6);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 8, 6);
 }
 
-function createAwningTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
-  const ctx = c.getContext('2d');
+function createAwningTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 64);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     for (let i = 0; i < 16; i++) {
       ctx.fillStyle = i % 2 === 0 ? '#e5d4b7' : '#faf7f0';
       ctx.fillRect(i * 16, 0, 16, 64);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 1, 1);
 }
 
-function createParquetTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
+function createParquetTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(512, 512);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#9e744c';
     ctx.fillRect(0, 0, 512, 512);
@@ -142,17 +268,13 @@ function createParquetTexture(): THREE.CanvasTexture {
       ctx.fillRect(0, r * rh, 512, 1.5);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 3, 3);
 }
 
-function createGeoTileBlueTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createGeoTileBlueTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#e6e2da';
     ctx.fillRect(0, 0, 256, 256);
@@ -186,17 +308,13 @@ function createGeoTileBlueTexture(): THREE.CanvasTexture {
       }
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.5, 1.5);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 1.5, 1.5);
 }
 
-function createGeoTileGrayTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createGeoTileGrayTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     const cols = ['#2b2f35', '#6e7378', '#b5b8bc', '#e2e0db', '#4a5058'];
     const s = 64;
@@ -220,17 +338,13 @@ function createGeoTileGrayTexture(): THREE.CanvasTexture {
       }
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.5, 1.5);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 1.5, 1.5);
 }
 
-function createBathCurtainTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createBathCurtainTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#e8ebe6';
     ctx.fillRect(0, 0, 256, 256);
@@ -251,17 +365,13 @@ function createBathCurtainTexture(): THREE.CanvasTexture {
       }
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.2, 2.0);
-  return tex;
+  return makeCanvasTexture(c, THREE.SRGBColorSpace, 1.2, 2.0);
 }
 
-function createSunburstTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createSunburstTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#1d100a';
     ctx.fillRect(0, 0, 256, 256);
@@ -290,11 +400,10 @@ function createSunburstTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createGuitarDarkGreenTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createGuitarDarkGreenTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     ctx.fillStyle = '#202924';
     ctx.fillRect(0, 0, 256, 256);
@@ -326,11 +435,10 @@ function createGuitarDarkGreenTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createWorldMapTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 320;
-  const ctx = c.getContext('2d');
+function createWorldMapTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(512, 320);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     // Ocean background
     ctx.fillStyle = '#6fb6e6';
@@ -462,11 +570,10 @@ function createWorldMapTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createWorktopSlateTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createWorktopSlateTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     // Medium slate-gray stone worktop matching the kitchen photo
     ctx.fillStyle = '#555c65';
@@ -498,11 +605,10 @@ function createWorktopSlateTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createMirrorTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
+function createMirrorTexture(): THREE.CanvasTexture | undefined {
+  const created = createSafeCanvas(256, 256);
+  if (!created) return undefined;
+  const { canvas: c, ctx } = created;
   if (ctx) {
     // Bright silvery reflective mirror base (no gradient required for test fakeCtx)
     ctx.fillStyle = '#e2e8ee';
@@ -530,14 +636,39 @@ function createMirrorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+const plasterBumpMap = createPlasterBumpTexture();
+const tileBumpMap = createTileBumpTexture();
+const tileRoughnessMap = createTileRoughnessTexture();
+const parquetBumpMap = createWoodPlankBumpTexture(8, 3, 3);
+const deckBumpMap = createWoodPlankBumpTexture(12, 3, 2.5);
+const lawnBumpMap = createLawnBumpTexture();
+
 export const MAT = {
-  wallInt: new THREE.MeshStandardMaterial({ color: 0xf3efe6, roughness: 0.85 }),
-  wallExt: new THREE.MeshStandardMaterial({ color: 0xe6cfb5, roughness: 0.9 }),
-  wallRear: new THREE.MeshStandardMaterial({ color: 0xe9e4da, roughness: 0.9 }),
+  wallInt: new THREE.MeshStandardMaterial({
+    color: 0xf3efe6,
+    roughness: 0.86,
+    bumpMap: plasterBumpMap,
+    bumpScale: 0.004,
+  }),
+  wallExt: new THREE.MeshStandardMaterial({
+    color: 0xe6cfb5,
+    roughness: 0.90,
+    bumpMap: plasterBumpMap,
+    bumpScale: 0.012,
+  }),
+  wallRear: new THREE.MeshStandardMaterial({
+    color: 0xe9e4da,
+    roughness: 0.90,
+    bumpMap: plasterBumpMap,
+    bumpScale: 0.010,
+  }),
   ceiling: new THREE.MeshStandardMaterial({ color: 0xfaf8f5, roughness: 0.92, side: THREE.DoubleSide }),
   floorTile: new THREE.MeshStandardMaterial({
     map: createTileTexture(),
-    roughness: 0.55,
+    bumpMap: tileBumpMap,
+    bumpScale: 0.008,
+    roughnessMap: tileRoughnessMap,
+    roughness: 0.65,
     metalness: 0.05,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -545,6 +676,8 @@ export const MAT = {
   }),
   floorParquet: new THREE.MeshStandardMaterial({
     map: createParquetTexture(),
+    bumpMap: parquetBumpMap,
+    bumpScale: 0.008,
     roughness: 0.68,
     metalness: 0.03,
     polygonOffset: true,
@@ -591,6 +724,8 @@ export const MAT = {
   pinWood: new THREE.MeshStandardMaterial({ color: 0xd4a56a, roughness: 0.7 }),
   deckWood: new THREE.MeshStandardMaterial({
     map: createDeckTexture(),
+    bumpMap: deckBumpMap,
+    bumpScale: 0.012,
     roughness: 0.78,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -598,6 +733,8 @@ export const MAT = {
   }),
   lawn: new THREE.MeshStandardMaterial({
     map: createLawnTexture(),
+    bumpMap: lawnBumpMap,
+    bumpScale: 0.018,
     roughness: 0.95,
     polygonOffset: true,
     polygonOffsetFactor: 1,

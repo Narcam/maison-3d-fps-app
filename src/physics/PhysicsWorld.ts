@@ -1,6 +1,8 @@
 // =========================================================================
 // PhysicsWorld — Rapier3D WASM collision world & KinematicCharacterController
-// Player capsule: radius 0.28 m, total height 1.70 m, eye level 1.62 m.
+// Player capsule: radius 0.20 m, total height 1.70 m, eye level 1.62 m.
+// Enforces ceiling colliders, strict playableBounds perimeter walls (6 m),
+// and exposes dynamic/kinematic door collider bridges for DoorSystem.
 // =========================================================================
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
@@ -8,14 +10,18 @@ import type { PlanItem, PlanMaison, PlanRoom } from '../contracts/planSchema.ts'
 import type { SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import {
   classifyPlanItemCollider,
+  computePlayableBounds,
+  getCollidableSlabs,
   GROUND_SUPPORT_TYPES,
+  type PlayableBounds,
 } from './colliderFilter.ts';
 
-export const PLAYER_CAPSULE_RADIUS = 0.28;
+export const PLAYER_CAPSULE_RADIUS = 0.20;
 export const PLAYER_TOTAL_HEIGHT = 1.70;
-export const PLAYER_HALF_HEIGHT = (PLAYER_TOTAL_HEIGHT - 2 * PLAYER_CAPSULE_RADIUS) / 2; // 0.57 m
+export const PLAYER_HALF_HEIGHT = (PLAYER_TOTAL_HEIGHT - 2 * PLAYER_CAPSULE_RADIUS) / 2; // 0.65 m
 export const PLAYER_EYE_HEIGHT = 1.62;
 export const GRAVITY_MPS2 = 18.0;
+export const PERIMETER_WALL_HEIGHT_M = 6.0;
 
 export interface SafeSpawnPoint {
   x: number;
@@ -30,12 +36,29 @@ export interface PhysicsMoveResult {
   grounded: boolean;
 }
 
-function yawToQuat(yawRad: number): { x: number; y: number; z: number; w: number } {
+export interface QuatLike {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface DoorColliderHandle {
+  readonly id: number;
+}
+
+function yawToQuat(yawRad: number): QuatLike {
   const half = yawRad * 0.5;
   return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
 }
 
-function eulerXYZToQuat(rx: number, ry: number, rz: number): { x: number; y: number; z: number; w: number } {
+function eulerXYZToQuat(rx: number, ry: number, rz: number): QuatLike {
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ'));
   return { x: q.x, y: q.y, z: q.z, w: q.w };
 }
@@ -105,6 +128,14 @@ export class PhysicsWorld {
   private readonly playerBody: RAPIER.RigidBody;
   private readonly playerCollider: RAPIER.Collider;
   private readonly staticBodies: RAPIER.RigidBody[] = [];
+  private readonly doorBodies: RAPIER.RigidBody[] = [];
+
+  public playableBounds: PlayableBounds = {
+    minX: -10,
+    maxX: 10,
+    minZ: -10,
+    maxZ: 10,
+  };
 
   private constructor(
     world: RAPIER.World,
@@ -143,10 +174,64 @@ export class PhysicsWorld {
     this.staticBodies.length = 0;
   }
 
+  public clearDoorColliders(): void {
+    for (const body of this.doorBodies) {
+      this.world.removeRigidBody(body);
+    }
+    this.doorBodies.length = 0;
+  }
+
+  public addStaticDoorBox(
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    rot: QuatLike
+  ): DoorColliderHandle {
+    const bodyDesc = RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(x, y, z)
+      .setRotation(rot);
+    const body = this.world.createRigidBody(bodyDesc);
+    const colDesc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.0);
+    this.world.createCollider(colDesc, body);
+    this.doorBodies.push(body);
+    return { id: this.doorBodies.length - 1 };
+  }
+
+  public addKinematicDoorBox(
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    rot: QuatLike
+  ): DoorColliderHandle {
+    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(x, y, z)
+      .setRotation(rot);
+    const body = this.world.createRigidBody(bodyDesc);
+    const colDesc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.0);
+    this.world.createCollider(colDesc, body);
+    this.doorBodies.push(body);
+    return { id: this.doorBodies.length - 1 };
+  }
+
+  public updateKinematicBox(handle: DoorColliderHandle, pos: Vec3Like, rot: QuatLike): void {
+    const body = this.doorBodies[handle.id];
+    if (!body) return;
+    body.setNextKinematicTranslation(pos);
+    body.setNextKinematicRotation(rot);
+  }
+
   public buildFromPlan(plan: PlanMaison, itemGroups: Map<string, THREE.Group>): void {
     this.clearStaticColliders();
+    this.clearDoorColliders();
 
-    const { ground, slabs } = plan.structure;
+    const { ground } = plan.structure;
+    this.playableBounds = computePlayableBounds(plan);
 
     // 1. Outer ground plane as a thick slab below y = ground.y - 0.015
     const groundHalfThickness = 0.25;
@@ -160,28 +245,32 @@ export class PhysicsWorld {
       { x: 0, y: 0, z: 0, w: 1 }
     );
 
-    // 2. Invisible perimeter walls to prevent falling off the map
-    const wallHeight = 12;
-    const wallHalfThick = 0.5;
-    const halfSize = ground.size / 2;
-    const wallCenterY = ground.y + wallHeight / 2;
-    this.addStaticBox(ground.centerX + halfSize + wallHalfThick, wallCenterY, ground.centerZ, wallHalfThick, wallHeight / 2, halfSize + 1, { x: 0, y: 0, z: 0, w: 1 });
-    this.addStaticBox(ground.centerX - halfSize - wallHalfThick, wallCenterY, ground.centerZ, wallHalfThick, wallHeight / 2, halfSize + 1, { x: 0, y: 0, z: 0, w: 1 });
-    this.addStaticBox(ground.centerX, wallCenterY, ground.centerZ + halfSize + wallHalfThick, halfSize + 1, wallHeight / 2, wallHalfThick, { x: 0, y: 0, z: 0, w: 1 });
-    this.addStaticBox(ground.centerX, wallCenterY, ground.centerZ - halfSize - wallHalfThick, halfSize + 1, wallHeight / 2, wallHalfThick, { x: 0, y: 0, z: 0, w: 1 });
+    // 2. Strict perimeter invisible walls (6 m high) aligned with playableBounds
+    // Prevents leaving the plan after opening the gate or wandering to outerGround.
+    const { minX, maxX, minZ, maxZ } = this.playableBounds;
+    const centerX = (minX + maxX) * 0.5;
+    const centerZ = (minZ + maxZ) * 0.5;
+    const halfSpanX = Math.max(0.5, (maxX - minX) * 0.5);
+    const halfSpanZ = Math.max(0.5, (maxZ - minZ) * 0.5);
+    const wallHalfThick = 0.25;
+    const wallHalfHeight = PERIMETER_WALL_HEIGHT_M * 0.5;
+    const wallCenterY = ground.y + wallHalfHeight;
+    const identityRot: QuatLike = { x: 0, y: 0, z: 0, w: 1 };
 
-    // 3. Static, rear and terrace slabs
-    for (const slab of slabs) {
-      if (slab.group !== 'static' && slab.group !== 'rear' && slab.group !== 'terrace') {
-        continue;
-      }
+    this.addStaticBox(maxX + wallHalfThick, wallCenterY, centerZ, wallHalfThick, wallHalfHeight, halfSpanZ + 0.5, identityRot);
+    this.addStaticBox(minX - wallHalfThick, wallCenterY, centerZ, wallHalfThick, wallHalfHeight, halfSpanZ + 0.5, identityRot);
+    this.addStaticBox(centerX, wallCenterY, maxZ + wallHalfThick, halfSpanX + 0.5, wallHalfHeight, wallHalfThick, identityRot);
+    this.addStaticBox(centerX, wallCenterY, minZ - wallHalfThick, halfSpanX + 0.5, wallHalfHeight, wallHalfThick, identityRot);
+
+    // 3. All slabs including ceiling slabs so jumping never pierces the ceiling
+    for (const slab of getCollidableSlabs(plan)) {
       const w = Math.max(0.01, Math.abs(slab.x2 - slab.x1));
       const h = Math.max(0.01, Math.abs(slab.y2 - slab.y1));
       const d = Math.max(0.01, Math.abs(slab.z2 - slab.z1));
       const cx = (slab.x1 + slab.x2) / 2;
       const cy = (slab.y1 + slab.y2) / 2;
       const cz = (slab.z1 + slab.z2) / 2;
-      const rot = slab.rotX ? eulerXYZToQuat(slab.rotX, 0, 0) : { x: 0, y: 0, z: 0, w: 1 };
+      const rot = slab.rotX ? eulerXYZToQuat(slab.rotX, 0, 0) : identityRot;
       this.addStaticBox(cx, cy, cz, w / 2, h / 2, d / 2, rot);
     }
 
@@ -199,8 +288,8 @@ export class PhysicsWorld {
     const quat = yawToQuat(yawRad);
 
     switch (classification.kind) {
-      case 'opening_passthrough':
-        // TODO(Lot 1B): dynamic door collider
+      case 'opening_dynamic':
+        // Managed by DoorSystem with static frames and kinematic Rapier colliders.
         return;
 
       case 'none':
@@ -269,7 +358,7 @@ export class PhysicsWorld {
     hx: number,
     hy: number,
     hz: number,
-    rot: { x: number; y: number; z: number; w: number }
+    rot: QuatLike
   ): void {
     const bodyDesc = RAPIER.RigidBodyDesc.fixed()
       .setTranslation(x, y, z)
@@ -287,7 +376,7 @@ export class PhysicsWorld {
     this.world.step();
   }
 
-  public getPlayerFeetPosition(): { x: number; y: number; z: number } {
+  public getPlayerFeetPosition(): Vec3Like {
     const t = this.playerBody.translation();
     return {
       x: t.x,
@@ -296,7 +385,7 @@ export class PhysicsWorld {
     };
   }
 
-  public movePlayer(desiredDelta: { x: number; y: number; z: number }): PhysicsMoveResult {
+  public movePlayer(desiredDelta: Vec3Like): PhysicsMoveResult {
     this.controller.computeColliderMovement(this.playerCollider, desiredDelta);
     const corrected = this.controller.computedMovement();
     const grounded = this.controller.computedGrounded();
@@ -318,11 +407,11 @@ export class PhysicsWorld {
     };
   }
 
-  public raycastGroundY(x: number, z: number, startY = 8): number | null {
+  public raycastGroundY(x: number, z: number, startY = 2.2): number | null {
     const ray = new RAPIER.Ray({ x, y: startY, z }, { x: 0, y: -1, z: 0 });
     const hit = this.world.castRay(
       ray,
-      20,
+      12,
       true,
       undefined,
       undefined,
@@ -406,9 +495,9 @@ export class PhysicsWorld {
       }
     }
 
-    const fallbackX = plan.structure.ground.centerX;
-    const fallbackZ = plan.structure.ground.centerZ;
-    const fallbackGround = this.raycastGroundY(fallbackX, fallbackZ, 6) ?? plan.structure.ground.y;
+    const fallbackX = (this.playableBounds.minX + this.playableBounds.maxX) * 0.5;
+    const fallbackZ = (this.playableBounds.minZ + this.playableBounds.maxZ) * 0.5;
+    const fallbackGround = this.raycastGroundY(fallbackX, fallbackZ, 2.2) ?? plan.structure.ground.y;
     return {
       x: fallbackX,
       y: fallbackGround + 0.05,
@@ -419,6 +508,7 @@ export class PhysicsWorld {
   }
 
   public dispose(): void {
+    this.clearDoorColliders();
     this.clearStaticColliders();
     this.world.free();
   }

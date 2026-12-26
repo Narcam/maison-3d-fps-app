@@ -9,6 +9,8 @@ ensureZodJitless();
 
 export const SpawnPreferenceSchema = z.enum(['interior', 'terrace']);
 
+export const SwingSignSchema = z.union([z.literal(1), z.literal(-1)]);
+
 export const GameSettingsSchema = z.object({
   mouseSensitivity: z.number().finite().min(0.1).max(4.0).default(1.0),
   fov: z.number().finite().min(55).max(95).default(72),
@@ -18,6 +20,7 @@ export const GameSettingsSchema = z.object({
 export const OpeningOverrideSchema = z.object({
   label: z.string().min(1).max(120).optional(),
   hingeSide: z.enum(['left', 'right', 'center']).default('left'),
+  swingSign: SwingSignSchema.optional(),
   openAngleDeg: z.number().finite().min(-180).max(180).default(95),
   kind: z.enum(['swing', 'double_swing', 'sliding', 'garage']).default('swing'),
   defaultOpen: z.boolean().default(false),
@@ -34,6 +37,7 @@ export const InteriorDoorSchema = z.object({
   h: z.number().finite().positive().max(5),
   d: z.number().finite().positive().max(1),
   hingeSide: z.enum(['left', 'right']).default('left'),
+  swingSign: SwingSignSchema.optional(),
   openAngleDeg: z.number().finite().min(-180).max(180).default(95),
   color: z.string().min(1).default('ceramicWhite'),
 });
@@ -58,6 +62,7 @@ export const GameConfigSchema = z.object({
 });
 
 export type SpawnPreference = z.infer<typeof SpawnPreferenceSchema>;
+export type SwingSign = z.infer<typeof SwingSignSchema>;
 export type GameSettings = z.infer<typeof GameSettingsSchema>;
 export type OpeningOverride = z.infer<typeof OpeningOverrideSchema>;
 export type InteriorDoorConfig = z.infer<typeof InteriorDoorSchema>;

@@ -3,12 +3,15 @@
 // =========================================================================
 import type { BuiltWorld } from '../world/WorldBuilder.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import type { DoorSystem } from '../world/DoorSystem.ts';
 
 export type GameModeId = 'visit' | 'zombie';
 
 export interface GameModeContext {
   world: BuiltWorld;
   physics: PhysicsWorld;
+  doorSystem: DoorSystem;
+  playerName: string;
 }
 
 export interface IGameMode {

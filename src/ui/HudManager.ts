@@ -1,5 +1,5 @@
 // =========================================================================
-// HudManager — Natural-French welcome screen, crosshair, hint and pause menu
+// HudManager — Welcome screen, player name, door prompt, audio & pause menu
 // =========================================================================
 import type { SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import type { PlanSourceKind } from '../data/planLoader.ts';
@@ -9,6 +9,9 @@ export interface HudCallbacks {
   onResume: () => void;
   onTeleportSpawn: (spawn: SpawnPreference) => void;
   onSensitivityChange: (value: number) => void;
+  onPlayerNameChange: (name: string) => void;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -27,6 +30,10 @@ export class HudManager {
   private readonly pauseOverlay = getEl<HTMLElement>('pause-overlay');
   private readonly crosshair = getEl<HTMLElement>('crosshair');
   private readonly inGameHint = getEl<HTMLElement>('in-game-hint');
+  private readonly doorPrompt = getEl<HTMLElement>('door-prompt');
+  private readonly hudPlayerName = getEl<HTMLElement>('hud-player-name');
+  private readonly pausePlayerName = getEl<HTMLElement>('pause-player-name');
+  private readonly playerNameInput = getEl<HTMLInputElement>('player-name-input');
   private readonly toast = getEl<HTMLElement>('toast');
   private readonly planStatusBadge = getEl<HTMLElement>('plan-status-badge');
   private readonly planNameLabel = getEl<HTMLElement>('plan-name-label');
@@ -39,6 +46,9 @@ export class HudManager {
   private readonly spawnTerraceBtn = getEl<HTMLButtonElement>('spawn-terrace-btn');
   private readonly sensitivitySlider = getEl<HTMLInputElement>('sensitivity-slider');
   private readonly sensitivityValue = getEl<HTMLElement>('sensitivity-value');
+  private readonly volumeSlider = getEl<HTMLInputElement>('volume-slider');
+  private readonly volumeValue = getEl<HTMLElement>('volume-value');
+  private readonly btnToggleMute = getEl<HTMLButtonElement>('btn-toggle-mute');
   private readonly pauseSpawnInterior = getEl<HTMLButtonElement>('pause-spawn-interior');
   private readonly pauseSpawnTerrace = getEl<HTMLButtonElement>('pause-spawn-terrace');
   private readonly btnResume = getEl<HTMLButtonElement>('btn-resume');
@@ -54,7 +64,19 @@ export class HudManager {
     this.spawnInteriorBtn.addEventListener('click', () => this.setSelectedSpawn('interior'));
     this.spawnTerraceBtn.addEventListener('click', () => this.setSelectedSpawn('terrace'));
 
-    this.btnStart.addEventListener('click', () => callbacks.onStart(this.selectedSpawn));
+    this.playerNameInput.addEventListener('input', () => {
+      const cleaned = this.playerNameInput.value.trim().slice(0, 24) || 'Joueur';
+      this.hudPlayerName.textContent = cleaned;
+      this.pausePlayerName.textContent = cleaned;
+      callbacks.onPlayerNameChange(cleaned);
+    });
+
+    this.btnStart.addEventListener('click', () => {
+      const cleaned = this.playerNameInput.value.trim().slice(0, 24) || 'Joueur';
+      this.setPlayerName(cleaned);
+      callbacks.onPlayerNameChange(cleaned);
+      callbacks.onStart(this.selectedSpawn);
+    });
     this.btnResume.addEventListener('click', () => callbacks.onResume());
     this.btnBackHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnReloadPlan.addEventListener('click', () => callbacks.onReloadPlan());
@@ -83,9 +105,26 @@ export class HudManager {
       callbacks.onSensitivityChange(value);
     });
 
+    this.volumeSlider.addEventListener('input', () => {
+      const pct = Number.parseInt(this.volumeSlider.value, 10);
+      this.volumeValue.textContent = `${pct} %`;
+      callbacks.onVolumeChange(pct / 100);
+    });
+
+    this.btnToggleMute.addEventListener('click', () => {
+      callbacks.onToggleMute();
+    });
+
     this.btnFatalReload.addEventListener('click', () => {
       window.location.reload();
     });
+  }
+
+  public setPlayerName(name: string): void {
+    const cleaned = name.trim().slice(0, 24) || 'Joueur';
+    this.playerNameInput.value = cleaned;
+    this.hudPlayerName.textContent = cleaned;
+    this.pausePlayerName.textContent = cleaned;
   }
 
   public setSelectedSpawn(spawn: SpawnPreference): void {
@@ -97,6 +136,23 @@ export class HudManager {
   public setSensitivity(value: number): void {
     this.sensitivitySlider.value = value.toFixed(1);
     this.sensitivityValue.textContent = value.toFixed(1).replace('.', ',');
+  }
+
+  public setAudioState(volume: number, muted: boolean): void {
+    const pct = Math.round(Math.min(1, Math.max(0, volume)) * 100);
+    this.volumeSlider.value = String(pct);
+    this.volumeValue.textContent = muted ? 'Muet' : `${pct} %`;
+    this.btnToggleMute.textContent = muted ? 'Activer le son' : 'Muet';
+  }
+
+  public setDoorPrompt(text: string | null): void {
+    if (!text) {
+      this.doorPrompt.textContent = '';
+      this.doorPrompt.classList.add('hidden');
+      return;
+    }
+    this.doorPrompt.textContent = text;
+    this.doorPrompt.classList.remove('hidden');
   }
 
   public setPlanStatus(planName: string, source: PlanSourceKind, warning?: string): void {
@@ -131,6 +187,8 @@ export class HudManager {
     this.pauseOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.hudPlayerName.classList.add('hidden');
+    this.setDoorPrompt(null);
   }
 
   public showPlaying(): void {
@@ -138,6 +196,7 @@ export class HudManager {
     this.pauseOverlay.classList.add('hidden');
     this.crosshair.classList.remove('hidden');
     this.inGameHint.classList.remove('hidden');
+    this.hudPlayerName.classList.remove('hidden');
   }
 
   public showPause(): void {
@@ -145,6 +204,8 @@ export class HudManager {
     this.pauseOverlay.classList.remove('hidden');
     this.crosshair.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.hudPlayerName.classList.add('hidden');
+    this.setDoorPrompt(null);
   }
 
   public showToast(message: string): void {
@@ -169,5 +230,7 @@ export class HudManager {
     this.fatalOverlay.classList.remove('hidden');
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.hudPlayerName.classList.add('hidden');
+    this.setDoorPrompt(null);
   }
 }

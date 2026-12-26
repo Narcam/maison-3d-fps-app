@@ -1,5 +1,5 @@
 // =========================================================================
-// Application Bootstrap — Maison_3D_FPS (Lot 1A)
+// Application Bootstrap — Maison_3D_FPS (Lot 1B)
 // =========================================================================
 import './contracts/zodBootstrap.ts';
 import './styles.css';
@@ -12,11 +12,33 @@ import {
   saveGameConfig,
 } from './data/planLoader.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
+import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
 
 ensureZodJitless();
 
+const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
+
 type AppPhase = 'welcome' | 'playing' | 'paused';
+
+function loadSavedPlayerName(): string {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PLAYER_NAME_KEY);
+    if (!raw) return 'Joueur';
+    const trimmed = raw.trim().slice(0, 24);
+    return trimmed.length > 0 ? trimmed : 'Joueur';
+  } catch {
+    return 'Joueur';
+  }
+}
+
+function savePlayerName(name: string): void {
+  try {
+    window.localStorage.setItem(STORAGE_PLAYER_NAME_KEY, name);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 async function bootstrap(): Promise<void> {
   const container = document.getElementById('canvas-container');
@@ -26,6 +48,8 @@ async function bootstrap(): Promise<void> {
 
   let phase: AppPhase = 'welcome';
   let gameConfig: GameConfig = await loadGameConfig();
+  let playerName = loadSavedPlayerName();
+  const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
   let saveTimeout: number | null = null;
 
@@ -43,15 +67,17 @@ async function bootstrap(): Promise<void> {
     onStart: (spawn: SpawnPreference) => {
       if (!engine) return;
       phase = 'playing';
+      soundEngine.unlock();
       gameConfig.settings.defaultSpawn = spawn;
       scheduleConfigSave();
       const pt = engine.startSession('visit', spawn);
       hud.showPlaying();
-      hud.showToast(`Départ : ${pt.label}`);
+      hud.showToast(`Bienvenue ${playerName} — ${pt.label}`);
     },
     onResume: () => {
       if (!engine) return;
       phase = 'playing';
+      soundEngine.unlock();
       hud.showPlaying();
       engine.resumeSession();
     },
@@ -67,6 +93,24 @@ async function bootstrap(): Promise<void> {
       engine?.setMouseSensitivity(value);
       scheduleConfigSave();
     },
+    onPlayerNameChange: (name: string) => {
+      playerName = name.trim().slice(0, 24) || 'Joueur';
+      savePlayerName(playerName);
+      engine?.setPlayerName(playerName);
+    },
+    onVolumeChange: (volume: number) => {
+      soundEngine.unlock();
+      soundEngine.setVolume(volume);
+      if (volume > 0 && soundEngine.isMuted()) {
+        soundEngine.setMuted(false);
+      }
+      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
+    },
+    onToggleMute: () => {
+      soundEngine.unlock();
+      soundEngine.toggleMute();
+      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
+    },
     onBackHome: () => {
       if (!engine) return;
       phase = 'welcome';
@@ -77,7 +121,11 @@ async function bootstrap(): Promise<void> {
       void (async () => {
         if (!engine) return;
         const loaded = await loadInitialPlan();
-        engine.loadPlan(loaded.plan, gameConfig.settings.defaultSpawn);
+        engine.loadPlan(
+          loaded.plan,
+          gameConfig.settings.defaultSpawn,
+          loaded.source === 'demo'
+        );
         hud.setPlanStatus(loaded.plan.metadata.name, loaded.source, loaded.warning);
         hud.showToast(
           loaded.source === 'live'
@@ -91,7 +139,7 @@ async function bootstrap(): Promise<void> {
         if (!engine) return;
         try {
           const loaded = await parsePlanFile(file);
-          engine.loadPlan(loaded.plan, gameConfig.settings.defaultSpawn);
+          engine.loadPlan(loaded.plan, gameConfig.settings.defaultSpawn, false);
           hud.setPlanStatus(loaded.plan.metadata.name, loaded.source);
           hud.showToast(`Plan importé : ${loaded.plan.metadata.name}`);
         } catch (err) {
@@ -102,8 +150,10 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  hud.setPlayerName(playerName);
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
+  hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
 
   try {
     const initialPlan = await loadInitialPlan();
@@ -112,7 +162,9 @@ async function bootstrap(): Promise<void> {
     engine = await CoreEngine.create(
       container,
       initialPlan.plan,
-      gameConfig.settings.fov,
+      gameConfig,
+      initialPlan.source === 'demo',
+      soundEngine,
       {
         onLockChange: (locked) => {
           if (phase === 'playing' && !locked) {
@@ -120,8 +172,12 @@ async function bootstrap(): Promise<void> {
             hud.showPause();
           }
         },
+        onDoorTargetChange: (target) => {
+          hud.setDoorPrompt(target ? target.promptText : null);
+        },
       }
     );
+    engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);
     engine.teleportToSpawn(gameConfig.settings.defaultSpawn);
     engine.startLoop();

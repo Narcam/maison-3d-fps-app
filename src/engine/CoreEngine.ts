@@ -1,20 +1,26 @@
 // =========================================================================
-// CoreEngine — Orchestrates Three.js renderer, WorldBuilder, PhysicsWorld,
-// ModeManager and FpsController.
+// CoreEngine — Orchestrates Three.js renderer, RoomEnvironment PMREM,
+// WorldBuilder, PhysicsWorld, DoorSystem, SoundEngine, ModeManager
+// and FpsController.
 // =========================================================================
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { PlanMaison } from '../contracts/planSchema.ts';
-import type { SpawnPreference } from '../contracts/gameConfigSchema.ts';
+import type { GameConfig, SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import { buildWorld, type BuiltWorld } from '../world/WorldBuilder.ts';
+import { DoorSystem, type DoorTargetInfo } from '../world/DoorSystem.ts';
 import { PhysicsWorld, type SafeSpawnPoint } from '../physics/PhysicsWorld.ts';
+import type { PlayableBounds } from '../physics/colliderFilter.ts';
 import { FpsController } from '../player/FpsController.ts';
 import { ModeManager } from '../modes/ModeManager.ts';
 import { VisitMode } from '../modes/VisitMode.ts';
 import { ZombieModeStub } from '../modes/ZombieModeStub.ts';
 import type { GameModeId } from '../modes/IGameMode.ts';
+import type { SoundEngine } from '../audio/SoundEngine.ts';
 
 export interface CoreEngineCallbacks {
   onLockChange?: (locked: boolean) => void;
+  onDoorTargetChange?: (target: DoorTargetInfo | null) => void;
 }
 
 export class CoreEngine {
@@ -22,12 +28,19 @@ export class CoreEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
   private readonly physics: PhysicsWorld;
   private readonly controller: FpsController;
   private readonly modeManager: ModeManager;
+  private readonly soundEngine: SoundEngine;
+  private readonly callbacks: CoreEngineCallbacks;
 
   private world: BuiltWorld;
+  private doorSystem: DoorSystem;
   private activePlan: PlanMaison;
+  private gameConfig: GameConfig;
+  private isDemoPlan: boolean;
+  private lastDoorTargetKey: string | null = null;
   private rafId: number | null = null;
   private lastTimestamp = 0;
 
@@ -43,17 +56,23 @@ export class CoreEngine {
     container: HTMLElement,
     initialPlan: PlanMaison,
     physics: PhysicsWorld,
-    fov: number,
+    gameConfig: GameConfig,
+    isDemoPlan: boolean,
+    soundEngine: SoundEngine,
     callbacks: CoreEngineCallbacks
   ) {
     this.container = container;
     this.activePlan = initialPlan;
+    this.gameConfig = gameConfig;
+    this.isDemoPlan = isDemoPlan;
     this.physics = physics;
+    this.soundEngine = soundEngine;
+    this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.08, 180);
+    this.camera = new THREE.PerspectiveCamera(gameConfig.settings.fov, width / height, 0.08, 180);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -67,45 +86,141 @@ export class CoreEngine {
     this.renderer.toneMappingExposure = 1.06;
     container.appendChild(this.renderer.domElement);
 
+    // Lightweight procedural environment map for realistic glass, metal & water reflections
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.40;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+
     this.world = buildWorld(this.scene, this.activePlan);
     this.physics.buildFromPlan(this.activePlan, this.world.itemGroups);
+    this.doorSystem = new DoorSystem(
+      this.world.itemsRoot,
+      this.physics,
+      this.activePlan,
+      this.gameConfig,
+      this.isDemoPlan,
+      this.physics.playableBounds
+    );
 
     this.modeManager = new ModeManager();
     this.modeManager.register(new VisitMode());
     this.modeManager.register(new ZombieModeStub());
-    this.modeManager.activate('visit', { world: this.world, physics: this.physics });
+    this.modeManager.activate('visit', this.createModeContext());
+
+    const tryInteractDoor = (): void => {
+      const state = this.doorSystem.interactWithTarget(this.camera);
+      if (state) {
+        this.soundEngine.playDoorSound(state.type, state.isOpen);
+        this.emitDoorTarget();
+      }
+    };
 
     this.controller = new FpsController(this.camera, this.renderer.domElement, {
-      onLockChange: (locked) => callbacks.onLockChange?.(locked),
+      onLockChange: (locked) => {
+        if (!locked) {
+          this.clearDoorTarget();
+        }
+        callbacks.onLockChange?.(locked);
+      },
+      onActionKey: tryInteractDoor,
+      onPrimaryClick: () => {
+        if (this.modeManager.getActiveMode()?.id === 'visit') {
+          tryInteractDoor();
+        }
+      },
+      onFootstep: (sprinting) => {
+        this.soundEngine.playFootstep(sprinting);
+      },
     });
 
     window.addEventListener('resize', this.handleResize);
   }
 
+  private createModeContext() {
+    return {
+      world: this.world,
+      physics: this.physics,
+      doorSystem: this.doorSystem,
+      playerName: this.modeManager.getPlayerName(),
+    };
+  }
+
+  private clearDoorTarget(): void {
+    if (this.lastDoorTargetKey !== null) {
+      this.lastDoorTargetKey = null;
+      this.callbacks.onDoorTargetChange?.(null);
+    }
+  }
+
+  private emitDoorTarget(): void {
+    if (!this.controller.isPointerLocked()) {
+      this.clearDoorTarget();
+      return;
+    }
+    const target = this.doorSystem.getTargetedDoor(this.camera);
+    const key = target ? `${target.id}:${target.isOpen ? 1 : 0}` : null;
+    if (key !== this.lastDoorTargetKey) {
+      this.lastDoorTargetKey = key;
+      this.callbacks.onDoorTargetChange?.(target);
+    }
+  }
+
   public static async create(
     container: HTMLElement,
     initialPlan: PlanMaison,
-    fov: number,
+    gameConfig: GameConfig,
+    isDemoPlan: boolean,
+    soundEngine: SoundEngine,
     callbacks: CoreEngineCallbacks = {}
   ): Promise<CoreEngine> {
     const physics = await PhysicsWorld.create();
-    return new CoreEngine(container, initialPlan, physics, fov, callbacks);
+    return new CoreEngine(
+      container,
+      initialPlan,
+      physics,
+      gameConfig,
+      isDemoPlan,
+      soundEngine,
+      callbacks
+    );
   }
 
-  public loadPlan(plan: PlanMaison, spawnPreference: SpawnPreference): SafeSpawnPoint {
+  public loadPlan(
+    plan: PlanMaison,
+    spawnPreference: SpawnPreference,
+    isDemoPlan: boolean
+  ): SafeSpawnPoint {
     this.activePlan = plan;
+    this.isDemoPlan = isDemoPlan;
+    this.clearDoorTarget();
+    this.doorSystem.dispose();
     this.world.dispose();
+
     this.world = buildWorld(this.scene, plan);
     this.physics.buildFromPlan(plan, this.world.itemGroups);
+    this.doorSystem = new DoorSystem(
+      this.world.itemsRoot,
+      this.physics,
+      plan,
+      this.gameConfig,
+      isDemoPlan,
+      this.physics.playableBounds
+    );
+
     const activeMode = this.modeManager.getActiveMode();
     if (activeMode) {
-      this.modeManager.activate(activeMode.id, { world: this.world, physics: this.physics });
+      this.modeManager.activate(activeMode.id, this.createModeContext());
     }
     return this.teleportToSpawn(spawnPreference);
   }
 
   public startSession(modeId: GameModeId, spawnPreference: SpawnPreference): SafeSpawnPoint {
-    this.modeManager.activate(modeId, { world: this.world, physics: this.physics });
+    this.soundEngine.unlock();
+    this.modeManager.activate(modeId, this.createModeContext());
     const spawn = this.teleportToSpawn(spawnPreference);
     this.controller.setActive(true);
     this.controller.requestPointerLock();
@@ -113,6 +228,7 @@ export class CoreEngine {
   }
 
   public resumeSession(): void {
+    this.soundEngine.unlock();
     this.controller.setActive(true);
     this.controller.requestPointerLock();
   }
@@ -120,6 +236,7 @@ export class CoreEngine {
   public stopSession(): void {
     this.controller.setActive(false);
     this.controller.exitPointerLock();
+    this.clearDoorTarget();
   }
 
   public teleportToSpawn(preference: SpawnPreference): SafeSpawnPoint {
@@ -133,8 +250,24 @@ export class CoreEngine {
     this.controller.setSensitivity(value);
   }
 
+  public setPlayerName(name: string): void {
+    this.modeManager.setPlayerName(name);
+  }
+
+  public getPlayerName(): string {
+    return this.modeManager.getPlayerName();
+  }
+
+  public getDoorSystem(): DoorSystem {
+    return this.doorSystem;
+  }
+
   public getOpeningsCount(): number {
-    return this.world.openings.size;
+    return this.doorSystem.getDoorCount();
+  }
+
+  public getPlayableBounds(): PlayableBounds {
+    return { ...this.physics.playableBounds };
   }
 
   public startLoop(): void {
@@ -144,8 +277,10 @@ export class CoreEngine {
       this.rafId = window.requestAnimationFrame(tick);
       const dt = Math.min(Math.max((now - this.lastTimestamp) / 1000, 0), 0.05);
       this.lastTimestamp = now;
+      this.doorSystem.update(dt);
       this.controller.update(dt, this.physics);
-      this.modeManager.update(dt, { world: this.world, physics: this.physics });
+      this.modeManager.update(dt, this.createModeContext());
+      this.emitDoorTarget();
       this.renderer.render(this.scene, this.camera);
     };
     this.rafId = window.requestAnimationFrame(tick);
@@ -158,8 +293,10 @@ export class CoreEngine {
     }
     window.removeEventListener('resize', this.handleResize);
     this.controller.dispose();
+    this.doorSystem.dispose();
     this.world.dispose();
     this.physics.dispose();
+    this.envRenderTarget.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

@@ -539,6 +539,172 @@ function addPortalFixedGrilleContent(
   });
 }
 
+export interface StaticBoxSpec {
+  cx: number;
+  cy: number;
+  cz: number;
+  hx: number;
+  hy: number;
+  hz: number;
+}
+
+export interface ArticulatedIronGateLeaf {
+  name: string;
+  hingeSide: 'left' | 'right';
+  hingeX: number;
+  leafW: number;
+  pivot: THREE.Group;
+  colliderLocalCenter: THREE.Vector3;
+  colliderHalfExtents: THREE.Vector3;
+}
+
+export interface ArticulatedIronGateParts {
+  staticGroup: THREE.Group;
+  staticBoxes: StaticBoxSpec[];
+  leaves: ArticulatedIronGateLeaf[];
+  fixedRightStartLocalX: number;
+}
+
+/**
+ * Splits the exact `portail_fer_noir` wrought-iron geometry into:
+ * - `staticGroup` (the left post, the right post, and the entire right convex fixed grille on +X)
+ * - 2 articulated leaf pivots (left & right) whose closed pose (rotation.y === 0) matches
+ *   `CATALOG.portail_fer_noir.buildMesh` identically, with zero fixed post in the center passage.
+ */
+export function buildArticulatedIronGateParts(
+  w: number,
+  h: number,
+  d: number,
+  primaryMat: THREE.Material,
+  silverMat: THREE.Material
+): ArticulatedIronGateParts {
+  const s1Start = -w / 2;
+  const s1End = s1Start + w * 0.36;
+  const s2End = s1End + w * 0.45;
+  const s3End = w / 2;
+
+  const span1 = s1End - s1Start;
+  const postW1 = Math.min(0.095, span1 * 0.06, Math.max(0.055, d * 0.9));
+  const postD1 = Math.max(0.055, Math.min(d, postW1));
+
+  const span2 = s2End - s1End;
+  const postW2 = Math.min(0.10, span2 * 0.055, Math.max(0.055, d * 0.95));
+  const postD2 = Math.max(0.055, Math.min(d, postW2));
+
+  const staticGroup = new THREE.Group();
+  staticGroup.name = 'gate_static_fixed';
+
+  const staticBoxes: StaticBoxSpec[] = [];
+
+  // Post 1: left fixed post (against the green fence)
+  const p1X = s1Start + postW1 / 2;
+  const p1H = h * 0.80;
+  addGatePost(staticGroup, p1X, p1H, postW1, postD1, primaryMat);
+  staticBoxes.push({ cx: p1X, cy: p1H * 0.5, cz: 0, hx: postW1 * 0.5, hy: p1H * 0.5, hz: Math.max(0.05, postD1 * 0.5) });
+
+  // Post 3: right fixed post (near the beige steps)
+  const p3X = s2End - postW2 / 2;
+  const p3H = h * 0.96;
+  addGatePost(staticGroup, p3X, p3H, postW2, postD2, primaryMat);
+  staticBoxes.push({ cx: p3X, cy: p3H * 0.5, cz: 0, hx: postW2 * 0.5, hy: p3H * 0.5, hz: Math.max(0.05, postD2 * 0.5) });
+
+  // Right fixed convex grille section (+X) — strictly static
+  addPortalFixedGrilleContent(staticGroup, s2End, s3End, h, d, primaryMat, false);
+  staticBoxes.push({
+    cx: (s2End + s3End) * 0.5,
+    cy: h * 0.5,
+    cz: 0,
+    hx: (s3End - s2End) * 0.5,
+    hy: h * 0.5,
+    hz: Math.max(0.05, d * 0.5),
+  });
+
+  const finialH = Math.max(0.075, Math.min(0.11, h * 0.065));
+  const halfDepth = Math.max(0.05, d * 0.5);
+
+  // Leaf 1: left mobile leaf (rising curve, hinged on left fixed post)
+  const leaf1X1 = s1Start + postW1 + 0.010;
+  const leaf1X2 = s1End - 0.010;
+  const leftLeafW = leaf1X2 - leaf1X1;
+  const leftPivot = new THREE.Group();
+  leftPivot.name = 'gate_leaf_left';
+  const topYFn1 = (t: number): number => {
+    const baseLow = h * 0.66;
+    const rise = h - finialH - 0.025 - baseLow;
+    const s = t * t * (3 - 2 * t);
+    return baseLow + rise * (0.20 * t + 0.80 * s);
+  };
+  buildGateLeafSection(leftPivot, 0, leftLeafW, h, d, true, topYFn1, primaryMat, {
+    scrollCount: Math.max(4, Math.round(leftLeafW / 0.28)),
+    barSpacing: 0.145,
+    finialReserve: finialH,
+  });
+  addGateLockBox(leftPivot, leftLeafW - 0.035, h * 0.48, d * 0.52, -1, primaryMat, silverMat);
+
+  // Right mobile leaf opening coordinates (former middle post + both right sub-panels unified)
+  const openX1 = s1End + postW2 + 0.010;
+  const openX2 = s2End - postW2 - 0.010;
+  const midX = (openX1 + openX2) / 2;
+  const overallTopY = (u: number): number => {
+    const lowY = h * 0.68;
+    const highLeft = h - finialH - 0.025;
+    const highRight = h * 0.78;
+    const troughU = 0.66;
+    if (u <= troughU) {
+      const k = 1 - u / troughU;
+      return lowY + (highLeft - lowY) * (k * k);
+    }
+    const k = (u - troughU) / (1 - troughU);
+    return lowY + (highRight - lowY) * (k * k);
+  };
+
+  // Leaf 2: right mobile leaf (hinged on right fixed post, solidifies middle stile + both right sub-panels)
+  const rightLeafW = openX2 - s1End;
+  const rightPivot = new THREE.Group();
+  rightPivot.name = 'gate_leaf_right';
+  addGatePost(rightPivot, s1End + postW2 / 2 - openX2, h, postW2, postD2, primaryMat);
+  buildGateLeafSection(rightPivot, openX1 - openX2, midX - 0.008 - openX2, h, d, true, (t) => overallTopY(t * 0.5), primaryMat, {
+    scrollCount: Math.max(3, Math.round((midX - openX1) / 0.25)),
+    barSpacing: 0.135,
+    finialReserve: finialH,
+  });
+  buildGateLeafSection(rightPivot, midX + 0.008 - openX2, 0, h, d, true, (t) => overallTopY(0.5 + t * 0.5), primaryMat, {
+    scrollCount: Math.max(3, Math.round((openX2 - midX) / 0.25)),
+    barSpacing: 0.135,
+    finialReserve: finialH,
+  });
+  addGateLockBox(rightPivot, midX - 0.025 - openX2, h * 0.45, d * 0.52, 1, primaryMat, silverMat);
+  addGateLockBox(rightPivot, openX1 + 0.032 - openX2, h * 0.46, d * 0.52, 1, primaryMat, silverMat);
+
+  const leaves: ArticulatedIronGateLeaf[] = [
+    {
+      name: leftPivot.name,
+      hingeSide: 'left',
+      hingeX: leaf1X1,
+      leafW: leftLeafW,
+      pivot: leftPivot,
+      colliderLocalCenter: new THREE.Vector3(leftLeafW * 0.5, h * 0.5, 0),
+      colliderHalfExtents: new THREE.Vector3(leftLeafW * 0.5, h * 0.5, halfDepth),
+    },
+    {
+      name: rightPivot.name,
+      hingeSide: 'right',
+      hingeX: openX2,
+      leafW: rightLeafW,
+      pivot: rightPivot,
+      colliderLocalCenter: new THREE.Vector3(-rightLeafW * 0.5, h * 0.5, 0),
+      colliderHalfExtents: new THREE.Vector3(rightLeafW * 0.5, h * 0.5, halfDepth),
+    },
+  ];
+
+  return {
+    staticGroup,
+    staticBoxes,
+    leaves,
+    fixedRightStartLocalX: s2End,
+  };
+}
+
 // =========================================================================
 // Shared Anti-Cubic Helpers (Passe 5 — Bedroom / SDB / WC / Outdoor / Joinery)
 // =========================================================================
@@ -9270,6 +9436,49 @@ export const CATALOG: Record<string, CatalogItemDef> = {
           8
         );
       });
+
+      return g;
+    }
+  },
+
+  miroir_couloir: {
+    type: 'miroir_couloir',
+    name: 'Miroir de couloir',
+    category: 'salon',
+    layer: 'furniture',
+    defaultY: 0.10,
+    defaultDims: { w: 0.70, h: 1.15, d: 0.06 },
+    defaultColor: 'blackMetal',
+    desc: 'Miroir mural rectangulaire à cadre noir mat, fond sombre et glace réfléchissante sans Z-fighting.',
+    buildMesh(w, h, d, primaryMat, MAT) {
+      const g = new THREE.Group();
+      const border = Math.max(0.015, Math.min(0.05, w * 0.072, h * 0.072));
+
+      // 4 barres de cadre non chevauchantes pilotées par primaryMat
+      g.add(box(-w / 2, -w / 2 + border, 0, h, -d / 2, d / 2, primaryMat));
+      g.add(box(w / 2 - border, w / 2, 0, h, -d / 2, d / 2, primaryMat));
+      g.add(box(-w / 2 + border, w / 2 - border, h - border, h, -d / 2, d / 2, primaryMat));
+      g.add(box(-w / 2 + border, w / 2 - border, 0, border, -d / 2, d / 2, primaryMat));
+
+      const innerX1 = -w / 2 + border;
+      const innerX2 = w / 2 - border;
+      const innerY1 = border;
+      const innerY2 = h - border;
+
+      if (innerX2 > innerX1 + 0.005 && innerY2 > innerY1 + 0.005) {
+        const backT = Math.max(0.004, Math.min(0.012, d * 0.22));
+        const backZ1 = -d / 2;
+        const backZ2 = -d / 2 + backT;
+        g.add(box(innerX1, innerX2, innerY1, innerY2, backZ1, backZ2, MAT.charcoal));
+
+        const mirT = Math.max(0.004, Math.min(0.010, d * 0.16));
+        let mirZ2 = d / 2 - Math.max(0.002, Math.min(0.005, d * 0.08));
+        const mirZ1 = Math.max(backZ2 + 0.004, mirZ2 - mirT);
+        if (mirZ1 >= mirZ2 - 0.002) {
+          mirZ2 = Math.min(d / 2, mirZ1 + 0.004);
+        }
+        g.add(box(innerX1, innerX2, innerY1, innerY2, mirZ1, mirZ2, MAT.mirror));
+      }
 
       return g;
     }

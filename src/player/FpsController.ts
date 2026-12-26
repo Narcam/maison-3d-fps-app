@@ -1,6 +1,7 @@
 // =========================================================================
 // FpsController — Pointer Lock + KeyboardEvent.code (AZERTY ZQSD & arrows)
 // Uses Rapier3D KinematicCharacterController for collisions, stairs & gravity
+// Triggers action key (E), primary click and footstep callbacks.
 // =========================================================================
 import * as THREE from 'three';
 import {
@@ -19,6 +20,8 @@ const JUMP_VELOCITY_MPS = 6.2;
 export interface FpsControllerCallbacks {
   onLockChange?: (locked: boolean) => void;
   onActionKey?: () => void;
+  onPrimaryClick?: () => void;
+  onFootstep?: (sprinting: boolean) => void;
 }
 
 export class FpsController {
@@ -36,6 +39,7 @@ export class FpsController {
   private verticalVelocity = 0;
   private grounded = true;
   private bobTimer = 0;
+  private lastStepCycle = -1;
   private sensitivity = 1.0;
   private active = false;
   private pointerLocked = false;
@@ -56,6 +60,12 @@ export class FpsController {
 
   private readonly handleBlur = (): void => {
     this.keysDown.clear();
+  };
+
+  private readonly handleMouseDown = (ev: MouseEvent): void => {
+    if (ev.button === 0 && this.active && this.pointerLocked) {
+      this.callbacks.onPrimaryClick?.();
+    }
   };
 
   private readonly handleMouseMove = (ev: MouseEvent): void => {
@@ -87,6 +97,7 @@ export class FpsController {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('mousedown', this.handleMouseDown);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
@@ -130,6 +141,7 @@ export class FpsController {
     this.verticalVelocity = 0;
     this.grounded = true;
     this.bobTimer = 0;
+    this.lastStepCycle = -1;
     this.camera.position.set(x, y + PLAYER_EYE_HEIGHT, z);
     this.applyCameraRotation();
   }
@@ -185,13 +197,19 @@ export class FpsController {
     });
     this.grounded = res.grounded;
 
-    // Subtle walking head-bob
+    // Subtle walking head-bob synchronized with synthesized footsteps
     let bobOffsetY = 0;
     if (isMoving && this.grounded) {
       this.bobTimer += dt * (isSprinting ? 12.5 : 8.5);
       bobOffsetY = Math.sin(this.bobTimer) * (isSprinting ? 0.032 : 0.018);
+      const stepCycle = Math.floor((this.bobTimer + Math.PI * 0.5) / Math.PI);
+      if (stepCycle !== this.lastStepCycle && stepCycle >= 1) {
+        this.lastStepCycle = stepCycle;
+        this.callbacks.onFootstep?.(isSprinting);
+      }
     } else {
       this.bobTimer = 0;
+      this.lastStepCycle = -1;
     }
 
     this.camera.position.set(
@@ -205,6 +223,7 @@ export class FpsController {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('mousedown', this.handleMouseDown);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }

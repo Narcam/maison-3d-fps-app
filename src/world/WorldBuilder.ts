@@ -1,7 +1,7 @@
 // =========================================================================
 // WorldBuilder — Full-wall, ceiling-visible daylight 3D house builder
-// Reuses Plan_Maison modules in read-only fashion and indexes openings
-// for Lot 1B interactive doors/gates.
+// Reuses Plan_Maison modules in read-only fashion; openings are delegated
+// to DoorSystem so static catalog meshes never duplicate moving doors.
 // =========================================================================
 import * as THREE from 'three';
 import type { PlanItem, PlanMaison } from '../contracts/planSchema.ts';
@@ -10,19 +10,12 @@ import { CATALOG } from './catalog.ts';
 import { buildHouseStructure, type HouseStructure } from './structure.ts';
 import { OPENING_ITEM_TYPES } from '../physics/colliderFilter.ts';
 
-export interface OpeningEntry {
-  id: string;
-  item: PlanItem;
-  group: THREE.Group;
-  isOpen: boolean;
-}
-
 export interface BuiltWorld {
   scene: THREE.Scene;
   structure: HouseStructure;
   itemsRoot: THREE.Group;
   itemGroups: Map<string, THREE.Group>;
-  openings: Map<string, OpeningEntry>;
+  openingItems: PlanItem[];
   lights: {
     hemiLight: THREE.HemisphereLight;
     sunLight: THREE.DirectionalLight;
@@ -127,21 +120,16 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
   structure.grid50Group.visible = false;
 
   const itemGroups = new Map<string, THREE.Group>();
-  const openings = new Map<string, OpeningEntry>();
+  const openingItems: PlanItem[] = [];
 
   for (const item of plan.items) {
+    if (OPENING_ITEM_TYPES.has(item.type)) {
+      openingItems.push({ ...item });
+      continue;
+    }
     const group = buildItemMeshGroup(item);
     itemsRoot.add(group);
     itemGroups.set(item.id, group);
-
-    if (OPENING_ITEM_TYPES.has(item.type)) {
-      openings.set(item.id, {
-        id: item.id,
-        item: { ...item },
-        group,
-        isOpen: false,
-      });
-    }
   }
 
   function applyDayLighting(): void {
@@ -177,7 +165,7 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
     scene.remove(interiorFill);
     scene.remove(ambientLight);
     itemGroups.clear();
-    openings.clear();
+    openingItems.length = 0;
   }
 
   return {
@@ -185,7 +173,7 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
     structure,
     itemsRoot,
     itemGroups,
-    openings,
+    openingItems,
     lights: { hemiLight, sunLight, interiorFill, ambientLight },
     applyDayLighting,
     dispose,
