@@ -16,6 +16,22 @@
   <!-- Nom du joueur discret en jeu -->
   <div id="hud-player-name" class="hud-player-badge hidden" aria-label="Nom du joueur">Joueur</div>
 
+  <!-- HUD spécifique Mode Zombie (barre de vie, compteur, chrono, lampe) -->
+  <div id="zombie-hud" class="zombie-hud hidden" aria-live="polite">
+    <div class="zombie-hud-row">
+      <span id="zombie-hp-text" class="zombie-hp-text">100 / 100 PV</span>
+      <span id="zombie-count-text" class="zombie-stat-pill">Zombies : 10 / 10</span>
+      <span id="zombie-timer-text" class="zombie-stat-pill">00:00.0</span>
+      <span id="zombie-flashlight-text" class="zombie-stat-pill">Lampe [F] : ON</span>
+    </div>
+    <div class="hp-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div id="zombie-hp-fill" class="hp-bar-fill" style="width: 100%;"></div>
+    </div>
+  </div>
+
+  <!-- Flash rouge discret lors d'un coup subi -->
+  <div id="damage-flash" class="damage-flash hidden" aria-hidden="true"></div>
+
   <!-- Réticule central discret en jeu -->
   <div id="crosshair" class="crosshair hidden" aria-hidden="true"></div>
 
@@ -27,7 +43,8 @@
     <span><strong>ZQSD</strong> / Flèches : bouger</span>
     <span><strong>Shift</strong> : courir</span>
     <span><strong>Espace</strong> : sauter</span>
-    <span><strong>E</strong> / Clic : ouvrir</span>
+    <span><strong>E</strong> : ouvrir</span>
+    <span id="hint-flashlight" class="hidden"><strong>F</strong> : lampe</span>
     <span><strong>Échap</strong> : menu</span>
   </div>
 
@@ -74,9 +91,9 @@
             <span class="choice-title">Visite libre — Jour</span>
             <span class="choice-desc">Lumière naturelle, portes interactives, visite calme de toute la maison.</span>
           </button>
-          <button id="mode-zombie-btn" type="button" class="choice-card disabled" disabled aria-disabled="true">
-            <span class="choice-title">Mode Zombie — Nuit <span class="badge badge-phase">Phase 2</span></span>
-            <span class="choice-desc">Lampe torche, 10 zombies, 4 armes et chronomètre.</span>
+          <button id="mode-zombie-btn" type="button" class="choice-card" data-mode="zombie">
+            <span class="choice-title">Mode Zombie — Nuit</span>
+            <span class="choice-desc">Lampe torche unique, musique décalée, 10 zombies bloqués par les portes fermées.</span>
           </button>
         </div>
       </div>
@@ -126,6 +143,7 @@
           <div class="audio-controls-inline">
             <strong id="volume-value">60 %</strong>
             <button id="btn-toggle-mute" type="button" class="btn btn-secondary btn-sm">Muet</button>
+            <button id="btn-toggle-music-mute" type="button" class="btn btn-secondary btn-sm">Musique ON</button>
           </div>
         </div>
         <input id="volume-slider" type="range" min="0" max="100" step="5" value="60" />
@@ -142,6 +160,28 @@
       <div class="pause-actions">
         <button id="btn-resume" type="button" class="btn btn-primary">Reprendre la visite</button>
         <button id="btn-back-home" type="button" class="btn btn-ghost">Retour à l'accueil</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Écran de défaite Mode Zombie -->
+  <div id="defeat-overlay" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="defeat-title">
+    <section class="panel defeat-card">
+      <h2 id="defeat-title">Dévoré !</h2>
+      <p id="defeat-player-label" class="subtitle">Joueur</p>
+      <div class="defeat-stats">
+        <div class="defeat-stat">
+          <span class="defeat-stat-label">Temps tenu</span>
+          <strong id="defeat-time-value">00:00.0</strong>
+        </div>
+        <div class="defeat-stat">
+          <span class="defeat-stat-label">Zombies restants</span>
+          <strong id="defeat-zombies-value">10 / 10</strong>
+        </div>
+      </div>
+      <div class="pause-actions">
+        <button id="btn-defeat-retry" type="button" class="btn btn-danger btn-lg">Rejouer</button>
+        <button id="btn-defeat-home" type="button" class="btn btn-secondary">Retour à l'accueil</button>
       </div>
     </section>
   </div>

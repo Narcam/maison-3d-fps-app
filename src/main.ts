@@ -1,10 +1,11 @@
 // =========================================================================
-// Application Bootstrap — Maison_3D_FPS (Lot 1B)
+// Application Bootstrap — Maison_3D_FPS (Lot 2A)
 // =========================================================================
 import './contracts/zodBootstrap.ts';
 import './styles.css';
 import { ensureZodJitless } from './contracts/zodBootstrap.ts';
 import type { GameConfig, SpawnPreference } from './contracts/gameConfigSchema.ts';
+import type { GameModeId } from './modes/IGameMode.ts';
 import {
   loadGameConfig,
   loadInitialPlan,
@@ -19,7 +20,7 @@ ensureZodJitless();
 
 const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
 
-type AppPhase = 'welcome' | 'playing' | 'paused';
+type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated';
 
 function loadSavedPlayerName(): string {
   try {
@@ -47,6 +48,7 @@ async function bootstrap(): Promise<void> {
   }
 
   let phase: AppPhase = 'welcome';
+  let activeMode: GameModeId = 'visit';
   let gameConfig: GameConfig = await loadGameConfig();
   let playerName = loadSavedPlayerName();
   const soundEngine = new SoundEngine();
@@ -63,22 +65,32 @@ async function bootstrap(): Promise<void> {
     }, 350);
   };
 
+  const startModeSession = (mode: GameModeId, spawn: SpawnPreference): void => {
+    if (!engine) return;
+    activeMode = mode;
+    phase = 'playing';
+    soundEngine.unlock();
+    gameConfig.settings.defaultSpawn = spawn;
+    scheduleConfigSave();
+    const pt = engine.startSession(mode, spawn);
+    hud.showPlaying(mode);
+    hud.showToast(
+      mode === 'zombie'
+        ? `Bonne chance ${playerName} — 10 zombies rôdent !`
+        : `Bienvenue ${playerName} — ${pt.label}`
+    );
+  };
+
   const hud = new HudManager({
-    onStart: (spawn: SpawnPreference) => {
-      if (!engine) return;
-      phase = 'playing';
-      soundEngine.unlock();
-      gameConfig.settings.defaultSpawn = spawn;
-      scheduleConfigSave();
-      const pt = engine.startSession('visit', spawn);
-      hud.showPlaying();
-      hud.showToast(`Bienvenue ${playerName} — ${pt.label}`);
+    onStart: startModeSession,
+    onRetryZombie: () => {
+      startModeSession('zombie', gameConfig.settings.defaultSpawn);
     },
     onResume: () => {
       if (!engine) return;
       phase = 'playing';
       soundEngine.unlock();
-      hud.showPlaying();
+      hud.showPlaying(activeMode);
       engine.resumeSession();
     },
     onTeleportSpawn: (spawn: SpawnPreference) => {
@@ -104,16 +116,22 @@ async function bootstrap(): Promise<void> {
       if (volume > 0 && soundEngine.isMuted()) {
         soundEngine.setMuted(false);
       }
-      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
+      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
     },
     onToggleMute: () => {
       soundEngine.unlock();
       soundEngine.toggleMute();
-      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
+      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
+    },
+    onToggleMusicMute: () => {
+      soundEngine.unlock();
+      soundEngine.toggleMusicMute();
+      hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
     },
     onBackHome: () => {
       if (!engine) return;
       phase = 'welcome';
+      activeMode = 'visit';
       engine.stopSession();
       hud.showWelcome();
     },
@@ -153,7 +171,7 @@ async function bootstrap(): Promise<void> {
   hud.setPlayerName(playerName);
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
-  hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted());
+  hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
 
   try {
     const initialPlan = await loadInitialPlan();
@@ -169,11 +187,23 @@ async function bootstrap(): Promise<void> {
         onLockChange: (locked) => {
           if (phase === 'playing' && !locked) {
             phase = 'paused';
+            engine?.setSessionPaused(true);
             hud.showPause();
           }
         },
         onDoorTargetChange: (target) => {
           hud.setDoorPrompt(target ? target.promptText : null);
+        },
+        onZombieHudUpdate: (snapshot) => {
+          hud.updateZombieHud(snapshot);
+        },
+        onPlayerHit: () => {
+          hud.triggerDamageFlash();
+        },
+        onZombieDefeat: (snapshot) => {
+          phase = 'defeated';
+          engine?.pauseForDefeat();
+          hud.showDefeat(snapshot);
         },
       }
     );

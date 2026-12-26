@@ -23,6 +23,7 @@ export interface BuiltWorld {
     ambientLight: THREE.AmbientLight;
   };
   applyDayLighting: () => void;
+  applyNightLighting: () => void;
   dispose: () => void;
 }
 
@@ -76,6 +77,7 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
 
   // Daylight sky and subtle atmospheric depth
   const skyColor = new THREE.Color(0xcfe4f7);
+  const nightSkyColor = new THREE.Color(0x04060c);
   scene.background = skyColor;
   scene.fog = new THREE.Fog(0xcfe4f7, 45, 110);
 
@@ -135,10 +137,23 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
   function applyDayLighting(): void {
     scene.background = skyColor;
     scene.fog = new THREE.Fog(0xcfe4f7, 45, 110);
+    scene.environmentIntensity = 0.40;
     hemiLight.intensity = 0.92;
     sunLight.intensity = 1.38;
+    sunLight.castShadow = true;
     interiorFill.intensity = 0.52;
     ambientLight.intensity = 0.24;
+  }
+
+  function applyNightLighting(): void {
+    scene.background = nightSkyColor;
+    scene.fog = new THREE.FogExp2(0x04060c, 0.085);
+    scene.environmentIntensity = 0.02;
+    hemiLight.intensity = 0;
+    sunLight.intensity = 0;
+    sunLight.castShadow = false;
+    interiorFill.intensity = 0;
+    ambientLight.intensity = 0.015;
   }
 
   function dispose(): void {
@@ -176,6 +191,7 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
     openingItems,
     lights: { hemiLight, sunLight, interiorFill, ambientLight },
     applyDayLighting,
+    applyNightLighting,
     dispose,
   };
 }

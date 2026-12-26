@@ -14,13 +14,16 @@ import type { PlayableBounds } from '../physics/colliderFilter.ts';
 import { FpsController } from '../player/FpsController.ts';
 import { ModeManager } from '../modes/ModeManager.ts';
 import { VisitMode } from '../modes/VisitMode.ts';
-import { ZombieModeStub } from '../modes/ZombieModeStub.ts';
-import type { GameModeId } from '../modes/IGameMode.ts';
+import { ZombieMode } from '../modes/ZombieMode.ts';
+import type { GameModeContext, GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
 import type { SoundEngine } from '../audio/SoundEngine.ts';
 
 export interface CoreEngineCallbacks {
   onLockChange?: (locked: boolean) => void;
   onDoorTargetChange?: (target: DoorTargetInfo | null) => void;
+  onZombieHudUpdate?: (snapshot: ZombieHudSnapshot) => void;
+  onPlayerHit?: (damage: number, hpRemaining: number) => void;
+  onZombieDefeat?: (snapshot: ZombieHudSnapshot) => void;
 }
 
 export class CoreEngine {
@@ -43,6 +46,7 @@ export class CoreEngine {
   private lastDoorTargetKey: string | null = null;
   private rafId: number | null = null;
   private lastTimestamp = 0;
+  private sessionPlaying = false;
 
   private readonly handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
@@ -73,6 +77,7 @@ export class CoreEngine {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(gameConfig.settings.fov, width / height, 0.08, 180);
+    this.scene.add(this.camera);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -108,7 +113,7 @@ export class CoreEngine {
 
     this.modeManager = new ModeManager();
     this.modeManager.register(new VisitMode());
-    this.modeManager.register(new ZombieModeStub());
+    this.modeManager.register(new ZombieMode());
     this.modeManager.activate('visit', this.createModeContext());
 
     const tryInteractDoor = (): void => {
@@ -132,6 +137,9 @@ export class CoreEngine {
           tryInteractDoor();
         }
       },
+      onFlashlightToggle: () => {
+        this.modeManager.getActiveMode()?.onFlashlightToggle?.(this.createModeContext());
+      },
       onFootstep: (sprinting) => {
         this.soundEngine.playFootstep(sprinting);
       },
@@ -140,12 +148,25 @@ export class CoreEngine {
     window.addEventListener('resize', this.handleResize);
   }
 
-  private createModeContext() {
+  private createModeContext(): GameModeContext {
+    const movement = this.controller
+      ? this.controller.getMovementState()
+      : { isMoving: false, isSprinting: false };
     return {
+      scene: this.scene,
+      camera: this.camera,
+      plan: this.activePlan,
       world: this.world,
       physics: this.physics,
       doorSystem: this.doorSystem,
+      soundEngine: this.soundEngine,
       playerName: this.modeManager.getPlayerName(),
+      isPlaying: this.sessionPlaying,
+      isMoving: movement.isMoving,
+      isSprinting: movement.isSprinting,
+      onZombieHudUpdate: this.callbacks.onZombieHudUpdate,
+      onPlayerHit: this.callbacks.onPlayerHit,
+      onZombieDefeat: this.callbacks.onZombieDefeat,
     };
   }
 
@@ -220,8 +241,9 @@ export class CoreEngine {
 
   public startSession(modeId: GameModeId, spawnPreference: SpawnPreference): SafeSpawnPoint {
     this.soundEngine.unlock();
-    this.modeManager.activate(modeId, this.createModeContext());
     const spawn = this.teleportToSpawn(spawnPreference);
+    this.sessionPlaying = true;
+    this.modeManager.activate(modeId, this.createModeContext());
     this.controller.setActive(true);
     this.controller.requestPointerLock();
     return spawn;
@@ -229,14 +251,30 @@ export class CoreEngine {
 
   public resumeSession(): void {
     this.soundEngine.unlock();
+    this.sessionPlaying = true;
+    this.modeManager.getActiveMode()?.onPauseChange?.(false, this.createModeContext());
     this.controller.setActive(true);
     this.controller.requestPointerLock();
   }
 
-  public stopSession(): void {
+  public setSessionPaused(paused: boolean): void {
+    this.sessionPlaying = !paused;
+    this.modeManager.getActiveMode()?.onPauseChange?.(paused, this.createModeContext());
+  }
+
+  public pauseForDefeat(): void {
+    this.sessionPlaying = false;
     this.controller.setActive(false);
     this.controller.exitPointerLock();
     this.clearDoorTarget();
+  }
+
+  public stopSession(): void {
+    this.sessionPlaying = false;
+    this.controller.setActive(false);
+    this.controller.exitPointerLock();
+    this.clearDoorTarget();
+    this.modeManager.activate('visit', this.createModeContext());
   }
 
   public teleportToSpawn(preference: SpawnPreference): SafeSpawnPoint {

@@ -863,6 +863,7 @@ export class DoorSystem {
         continue;
       }
 
+      const wasBlocking = door.progress < 0.7;
       const delta = ANIM_SPEED_PER_S * safeDt;
       if (door.progress < target) {
         door.progress = Math.min(target, door.progress + delta);
@@ -871,6 +872,14 @@ export class DoorSystem {
       }
       this.applyDoorPose(door);
       anyMoved = true;
+
+      const isNowBlocking = door.progress < 0.7;
+      if (isNowBlocking !== wasBlocking) {
+        const state = this.toStateInfo(door);
+        for (const listener of this.listeners) {
+          listener(state);
+        }
+      }
     }
 
     if (anyMoved) {

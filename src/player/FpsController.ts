@@ -21,6 +21,7 @@ export interface FpsControllerCallbacks {
   onLockChange?: (locked: boolean) => void;
   onActionKey?: () => void;
   onPrimaryClick?: () => void;
+  onFlashlightToggle?: () => void;
   onFootstep?: (sprinting: boolean) => void;
 }
 
@@ -43,6 +44,8 @@ export class FpsController {
   private sensitivity = 1.0;
   private active = false;
   private pointerLocked = false;
+  private moving = false;
+  private sprinting = false;
 
   private readonly handleKeyDown = (ev: KeyboardEvent): void => {
     if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'ArrowDown' || ev.code === 'ArrowLeft' || ev.code === 'ArrowRight') {
@@ -51,6 +54,9 @@ export class FpsController {
     this.keysDown.add(ev.code);
     if (ev.code === 'KeyE' && this.active && this.pointerLocked && !ev.repeat) {
       this.callbacks.onActionKey?.();
+    }
+    if (ev.code === 'KeyF' && this.active && this.pointerLocked && !ev.repeat) {
+      this.callbacks.onFlashlightToggle?.();
     }
   };
 
@@ -80,6 +86,8 @@ export class FpsController {
     this.pointerLocked = document.pointerLockElement === this.domElement;
     if (!this.pointerLocked) {
       this.keysDown.clear();
+      this.moving = false;
+      this.sprinting = false;
     }
     this.callbacks.onLockChange?.(this.pointerLocked);
   };
@@ -111,11 +119,17 @@ export class FpsController {
     if (!active) {
       this.keysDown.clear();
       this.verticalVelocity = 0;
+      this.moving = false;
+      this.sprinting = false;
     }
   }
 
   public isPointerLocked(): boolean {
     return this.pointerLocked;
+  }
+
+  public getMovementState(): { isMoving: boolean; isSprinting: boolean } {
+    return { isMoving: this.moving, isSprinting: this.sprinting };
   }
 
   public requestPointerLock(): void {
@@ -178,6 +192,8 @@ export class FpsController {
 
     const isSprinting = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
     const speed = isSprinting ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
+    this.moving = isMoving;
+    this.sprinting = isMoving && isSprinting;
 
     if (this.grounded) {
       if (this.keysDown.has('Space')) {

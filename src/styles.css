@@ -448,8 +448,129 @@ input[type='range'] {
   pointer-events: none;
 }
 
+.zombie-hud {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 280px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(6, 10, 20, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  pointer-events: none;
+}
+
+.zombie-hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.zombie-hp-text {
+  color: #fef2f2;
+}
+
+.zombie-stat-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-bar-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #dc2626, #22c55e);
+  transition: width 0.12s ease;
+}
+
+.damage-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(220, 38, 38, 0.05) 35%, rgba(185, 28, 28, 0.48) 100%);
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+.defeat-card {
+  max-width: 390px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  text-align: center;
+}
+
+.defeat-card h2 {
+  color: #b91c1c;
+  font-size: 1.75rem;
+  font-weight: 900;
+}
+
+.defeat-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.defeat-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f1f5f9;
+}
+
+.defeat-stat-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.defeat-stat strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-danger {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
 @media (max-width: 600px) {
   .choice-grid {
     grid-template-columns: 1fr;
+  }
+
+  .zombie-hud {
+    min-width: 220px;
+    top: 50px;
+    right: 10px;
   }
 }
