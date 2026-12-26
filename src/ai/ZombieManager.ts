@@ -1,26 +1,35 @@
 // =========================================================================
 // ZombieManager — Spawns and drives 10 articulated zombies strictly inside
-// playableBounds, blocked by closed doors, with A* chase, gentle separation,
-// melee attacks (15 PV, 1.1 s cooldown) and spatialized groans.
-// Entity structure stays ready for Lot 2B shooting/hitboxes.
+// playableBounds, blocked by closed doors, with A* chase, strict bilateral
+// combat occlusion (Lot 2B), damage/death fall animations, persistent corpses,
+// and spatialized groans.
 // =========================================================================
 import * as THREE from 'three';
 import type { DoorSystem } from '../world/DoorSystem.ts';
 import type { SoundEngine } from '../audio/SoundEngine.ts';
 import type { NavGrid, NavPoint3 } from './NavGrid.ts';
 import {
+  animateZombieDeath,
   animateZombieRig,
   createZombieRig,
   disposeZombieRig,
+  setZombieHitFlash,
   type ZombieAnimState,
   type ZombieRig,
 } from './ZombieModel.ts';
+import {
+  hasClearCombatLine,
+  rayIntersectVerticalCylinder,
+  type CombatOcclusionQuery,
+  type Vec3,
+} from '../combat/LineOfSight.ts';
 
 export const ZOMBIE_COUNT = 10;
 export const ZOMBIE_MAX_HP = 100;
 export const ZOMBIE_ATTACK_DAMAGE = 15;
 export const ZOMBIE_ATTACK_RANGE_M = 1.25;
 export const ZOMBIE_ATTACK_COOLDOWN_S = 1.1;
+export const ZOMBIE_DEATH_ANIM_S = 0.45;
 
 const CHASE_SPEED_MPS = 2.05;
 const WANDER_SPEED_MPS = 0.72;
@@ -60,6 +69,9 @@ interface ManagedZombie extends ZombieEntity {
   repathTimer: number;
   attackCooldown: number;
   attackAnimTimer: number;
+  hitFlashTimer: number;
+  deathProgress: number;
+  deathSide: -1 | 1;
   groanTimer: number;
   wanderTarget: { x: number; z: number } | null;
   wanderWaitTimer: number;
@@ -67,6 +79,67 @@ interface ManagedZombie extends ZombieEntity {
 
 export interface ZombieManagerCallbacks {
   onPlayerDamaged?: (damage: number, attackerId: string) => void;
+  onZombieHit?: (zombieId: string, point: Vec3, groundY: number, killed: boolean) => void;
+  onZombieKilled?: (zombieId: string, aliveRemaining: number) => void;
+}
+
+/**
+ * Pure check verifying whether a zombie can deal melee damage to the player.
+ * Blocks attacks strictly when separated by a closed door, window, or wall.
+ */
+export function canZombieAttackPlayer(
+  zombie: { alive: boolean; x: number; y: number; z: number; hitbox: { height: number } },
+  playerPos: Vec3,
+  occlusion: CombatOcclusionQuery
+): boolean {
+  if (!zombie.alive) return false;
+  const dx = playerPos.x - zombie.x;
+  const dy = playerPos.y - zombie.y;
+  const dz = playerPos.z - zombie.z;
+  const distXZ = Math.hypot(dx, dz);
+  if (distXZ > ZOMBIE_ATTACK_RANGE_M || Math.abs(dy) > 1.1) {
+    return false;
+  }
+
+  // Hard NavGrid door check
+  if (occlusion.navGrid.isBlockedByClosedDoor(zombie.x, zombie.z, playerPos.x, playerPos.z)) {
+    return false;
+  }
+
+  // Strict bilateral combat line from zombie chest to player chest
+  const zombieChest: Vec3 = {
+    x: zombie.x,
+    y: zombie.y + Math.max(0.85, zombie.hitbox.height * 0.64),
+    z: zombie.z,
+  };
+  const playerChest: Vec3 = {
+    x: playerPos.x,
+    y: playerPos.y + 1.15,
+    z: playerPos.z,
+  };
+
+  return hasClearCombatLine(zombieChest, playerChest, occlusion);
+}
+
+/**
+ * Pure damage helper on a minimal zombie state record (shared with tests).
+ */
+export function applyDamageToZombieRecord(
+  zombie: { hp: number; alive: boolean; state: ZombieAiState; speed: number },
+  damage: number
+): { applied: boolean; killed: boolean } {
+  if (!zombie.alive || !Number.isFinite(damage) || damage <= 0) {
+    return { applied: false, killed: false };
+  }
+  zombie.hp = Math.max(0, zombie.hp - damage);
+  if (zombie.hp <= 0) {
+    zombie.hp = 0;
+    zombie.alive = false;
+    zombie.state = 'dead';
+    zombie.speed = 0;
+    return { applied: true, killed: true };
+  }
+  return { applied: true, killed: false };
 }
 
 function normalizeAngleDiff(target: number, current: number): number {
@@ -85,6 +158,7 @@ export class ZombieManager {
   private readonly callbacks: ZombieManagerCallbacks;
   private readonly zombies: ManagedZombie[] = [];
   private readonly unsubscribeDoors: () => void;
+  private obstacleRoots: THREE.Object3D[] = [];
 
   constructor(
     scene: THREE.Scene,
@@ -142,6 +216,9 @@ export class ZombieManager {
         repathTimer: i * 0.04,
         attackCooldown: 0.3,
         attackAnimTimer: 0,
+        hitFlashTimer: 0,
+        deathProgress: 0,
+        deathSide: i % 2 === 0 ? 1 : -1,
         groanTimer: 2.0 + Math.random() * 5.5,
         wanderTarget: null,
         wanderWaitTimer: Math.random() * 1.5,
@@ -170,8 +247,109 @@ export class ZombieManager {
     return alive;
   }
 
+  public setObstacleRoots(roots: THREE.Object3D[]): void {
+    this.obstacleRoots = roots;
+  }
+
+  public getOcclusionQuery(): CombatOcclusionQuery {
+    return {
+      navGrid: this.navGrid,
+      doorSystem: this.doorSystem,
+      obstacleRoots: this.obstacleRoots,
+    };
+  }
+
   public getZombies(): readonly ZombieEntity[] {
     return this.zombies;
+  }
+
+  public findHitscanZombie(
+    origin: Vec3,
+    direction: Vec3,
+    maxDistance: number
+  ): { zombie: ZombieEntity; distance: number; point: Vec3 } | null {
+    let best: { zombie: ZombieEntity; distance: number; point: Vec3 } | null = null;
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (!z.alive) continue;
+      const limit = best ? best.distance : maxDistance;
+      const hit = rayIntersectVerticalCylinder(
+        origin,
+        direction,
+        limit,
+        z.x,
+        z.y,
+        z.z,
+        z.hitbox.radius * 1.08,
+        z.hitbox.height
+      );
+      if (hit && (!best || hit.distance < best.distance)) {
+        best = { zombie: z, distance: hit.distance, point: hit.point };
+      }
+    }
+    return best;
+  }
+
+  public findMeleeZombies(
+    origin: Vec3,
+    direction: Vec3,
+    range: number,
+    minDot = 0.52
+  ): Array<{ zombie: ZombieEntity; distance: number; point: Vec3 }> {
+    const dirLen = Math.hypot(direction.x, direction.y, direction.z);
+    if (dirLen < 1e-6) return [];
+    const fx = direction.x / dirLen;
+    const fy = direction.y / dirLen;
+    const fz = direction.z / dirLen;
+
+    const results: Array<{ zombie: ZombieEntity; distance: number; point: Vec3 }> = [];
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (!z.alive) continue;
+      const chestY = z.y + z.hitbox.height * 0.62;
+      const dx = z.x - origin.x;
+      const dy = chestY - origin.y;
+      const dz = z.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > range + z.hitbox.radius) continue;
+
+      const horizDist = Math.hypot(dx, dz);
+      const dot = dist > 0.001 ? (dx * fx + dy * fy + dz * fz) / dist : 1;
+      if (dot >= minDot || horizDist <= 0.85) {
+        results.push({
+          zombie: z,
+          distance: dist,
+          point: { x: z.x, y: chestY, z: z.z },
+        });
+      }
+    }
+
+    results.sort((a, b) => a.distance - b.distance);
+    return results;
+  }
+
+  public applyDamage(zombieId: string, damage: number, hitPoint: Vec3): boolean {
+    const z = this.zombies.find((entry) => entry.id === zombieId);
+    if (!z || !z.alive) return false;
+
+    const res = applyDamageToZombieRecord(z, damage);
+    if (!res.applied) return false;
+
+    z.hitFlashTimer = 0.09;
+    setZombieHitFlash(z.rig, true);
+    this.callbacks.onZombieHit?.(z.id, hitPoint, z.y, res.killed);
+
+    if (res.killed) {
+      z.path = [];
+      z.pathIndex = 0;
+      z.deathProgress = 0;
+      z.hitFlashTimer = 0;
+      setZombieHitFlash(z.rig, false);
+      this.soundEngine.playZombieDeath();
+      this.callbacks.onZombieKilled?.(z.id, this.getAliveCount());
+    }
+
+    return true;
   }
 
   public update(
@@ -180,16 +358,34 @@ export class ZombieManager {
     playerYaw: number,
     isPlaying: boolean
   ): void {
-    if (!isPlaying) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
 
+    // Keep animating dying zombies falling to the ground even right after victory
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (!z.alive && z.deathProgress < 1) {
+        z.deathProgress = Math.min(1, z.deathProgress + safeDt / ZOMBIE_DEATH_ANIM_S);
+        animateZombieDeath(z.rig, z.deathProgress, z.deathSide);
+      }
+    }
+
+    if (!isPlaying) return;
+
     const rightX = Math.cos(playerYaw);
     const rightZ = -Math.sin(playerYaw);
+    const occlusion = this.getOcclusionQuery();
 
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (!z.alive) continue;
+
+      if (z.hitFlashTimer > 0) {
+        z.hitFlashTimer = Math.max(0, z.hitFlashTimer - safeDt);
+        if (z.hitFlashTimer === 0) {
+          setZombieHitFlash(z.rig, false);
+        }
+      }
 
       z.attackCooldown = Math.max(0, z.attackCooldown - safeDt);
       z.attackAnimTimer = Math.max(0, z.attackAnimTimer - safeDt);
@@ -197,7 +393,6 @@ export class ZombieManager {
       z.groanTimer -= safeDt;
 
       const dxP = playerPos.x - z.x;
-      const dyP = playerPos.y - z.y;
       const dzP = playerPos.z - z.z;
       const distPlayer = Math.hypot(dxP, dzP);
 
@@ -211,13 +406,8 @@ export class ZombieManager {
         z.groanTimer = 4.5 + Math.random() * 6.5;
       }
 
-      // Melee attack when close and unobstructed
-      if (
-        distPlayer <= ZOMBIE_ATTACK_RANGE_M &&
-        Math.abs(dyP) <= 1.1 &&
-        !blockedByDoor &&
-        hasSight
-      ) {
+      // Melee attack ONLY with strict bilateral combat line (never through closed doors/windows/walls)
+      if (canZombieAttackPlayer(z, playerPos, occlusion)) {
         z.state = 'attack';
         z.speed = 0;
         z.yaw = this.turnToward(z.yaw, Math.atan2(dxP, dzP), safeDt * 9);

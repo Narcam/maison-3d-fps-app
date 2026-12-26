@@ -24,6 +24,9 @@ export interface CoreEngineCallbacks {
   onZombieHudUpdate?: (snapshot: ZombieHudSnapshot) => void;
   onPlayerHit?: (damage: number, hpRemaining: number) => void;
   onZombieDefeat?: (snapshot: ZombieHudSnapshot) => void;
+  onZombieVictory?: (snapshot: ZombieHudSnapshot) => void;
+  onHitConfirm?: () => void;
+  onPickupToast?: (message: string) => void;
 }
 
 export class CoreEngine {
@@ -131,11 +134,30 @@ export class CoreEngine {
         }
         callbacks.onLockChange?.(locked);
       },
-      onActionKey: tryInteractDoor,
-      onPrimaryClick: () => {
-        if (this.modeManager.getActiveMode()?.id === 'visit') {
-          tryInteractDoor();
+      onActionKey: () => {
+        const mode = this.modeManager.getActiveMode();
+        if (mode?.tryManualPickup?.(this.createModeContext())) {
+          this.emitDoorTarget();
+          return;
         }
+        tryInteractDoor();
+      },
+      onPrimaryClick: () => {
+        const mode = this.modeManager.getActiveMode();
+        if (mode?.id === 'visit') {
+          tryInteractDoor();
+        } else {
+          mode?.onPrimaryAction?.(this.createModeContext());
+        }
+      },
+      onPrimaryRelease: () => {
+        this.modeManager.getActiveMode()?.onPrimaryRelease?.(this.createModeContext());
+      },
+      onWeaponSlot: (slot) => {
+        this.modeManager.getActiveMode()?.onWeaponSlot?.(slot, this.createModeContext());
+      },
+      onWeaponCycle: (delta) => {
+        this.modeManager.getActiveMode()?.onWeaponCycle?.(delta, this.createModeContext());
       },
       onFlashlightToggle: () => {
         this.modeManager.getActiveMode()?.onFlashlightToggle?.(this.createModeContext());
@@ -167,6 +189,9 @@ export class CoreEngine {
       onZombieHudUpdate: this.callbacks.onZombieHudUpdate,
       onPlayerHit: this.callbacks.onPlayerHit,
       onZombieDefeat: this.callbacks.onZombieDefeat,
+      onZombieVictory: this.callbacks.onZombieVictory,
+      onHitConfirm: this.callbacks.onHitConfirm,
+      onPickupToast: this.callbacks.onPickupToast,
     };
   }
 
@@ -180,6 +205,21 @@ export class CoreEngine {
   private emitDoorTarget(): void {
     if (!this.controller.isPointerLocked()) {
       this.clearDoorTarget();
+      return;
+    }
+    const mode = this.modeManager.getActiveMode();
+    const pickupPrompt = mode?.getPickupPrompt?.(this.createModeContext()) ?? null;
+    if (pickupPrompt) {
+      const key = `pickup:${pickupPrompt}`;
+      if (key !== this.lastDoorTargetKey) {
+        this.lastDoorTargetKey = key;
+        this.callbacks.onDoorTargetChange?.({
+          id: 'pickup',
+          label: pickupPrompt,
+          isOpen: false,
+          promptText: pickupPrompt,
+        });
+      }
       return;
     }
     const target = this.doorSystem.getTargetedDoor(this.camera);
@@ -263,6 +303,13 @@ export class CoreEngine {
   }
 
   public pauseForDefeat(): void {
+    this.sessionPlaying = false;
+    this.controller.setActive(false);
+    this.controller.exitPointerLock();
+    this.clearDoorTarget();
+  }
+
+  public pauseForVictory(): void {
     this.sessionPlaying = false;
     this.controller.setActive(false);
     this.controller.exitPointerLock();

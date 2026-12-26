@@ -20,6 +20,8 @@ export interface ZombieRig {
   scale: number;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+  flashMaterials: THREE.MeshStandardMaterial[];
+  baseEmissiveColors: number[];
 }
 
 const SKIN_COLORS: readonly number[] = [0x6e8562, 0x7b916c, 0x627a5b, 0x859978, 0x5c7258];
@@ -185,7 +187,43 @@ export function createZombieRig(variantIndex: number, zombieId: string): ZombieR
     scale,
     geometries,
     materials,
+    flashMaterials: [skinMat, shirtMat],
+    baseEmissiveColors: [skinMat.emissive.getHex(), shirtMat.emissive.getHex()],
   };
+}
+
+export function setZombieHitFlash(rig: ZombieRig, active: boolean): void {
+  for (let i = 0; i < rig.flashMaterials.length; i++) {
+    const mat = rig.flashMaterials[i];
+    if (active) {
+      mat.emissive.setHex(0x3ad62c);
+      mat.emissiveIntensity = 0.75;
+    } else {
+      mat.emissive.setHex(rig.baseEmissiveColors[i] ?? 0x000000);
+      mat.emissiveIntensity = 0;
+    }
+  }
+}
+
+export function animateZombieDeath(
+  rig: ZombieRig,
+  progress: number,
+  side: -1 | 1
+): void {
+  const t = Math.min(1, Math.max(0, progress));
+  // Smooth ease-out fall
+  const eased = 1 - Math.pow(1 - t, 2.2);
+  rig.pelvis.rotation.x = -eased * (Math.PI * 0.48);
+  rig.pelvis.rotation.z = eased * side * 0.18;
+  rig.pelvis.position.y = THREE.MathUtils.lerp(0.88, 0.16, eased);
+  rig.leftArmPivot.rotation.x = THREE.MathUtils.lerp(-Math.PI * 0.4, -0.15, eased);
+  rig.leftArmPivot.rotation.z = eased * -0.42;
+  rig.rightArmPivot.rotation.x = THREE.MathUtils.lerp(-Math.PI * 0.4, 0.1, eased);
+  rig.rightArmPivot.rotation.z = eased * 0.38;
+  rig.leftLegPivot.rotation.x = eased * 0.12;
+  rig.rightLegPivot.rotation.x = -eased * 0.08;
+  rig.head.rotation.x = -eased * 0.22;
+  rig.head.rotation.z = eased * side * 0.25;
 }
 
 export function animateZombieRig(

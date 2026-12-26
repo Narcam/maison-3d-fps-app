@@ -73,6 +73,7 @@ const SIGHT_BLOCKING_TYPES = new Set<string>([
   'half_wall',
   'accent_wall',
   'window_unit',
+  'fenetre_volets',
 ]);
 
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [

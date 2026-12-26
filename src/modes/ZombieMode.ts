@@ -1,12 +1,17 @@
 // =========================================================================
-// ZombieMode — Phase 2 Lot 2A: dark night, unique flashlight, spooky-fun
-// music, 2.5D NavGrid blocked by closed doors, 10 animated zombies, 100 HP.
+// ZombieMode — Phase 2 Lot 2B: dark night, unique flashlight, spooky-fun
+// music, 2.5D NavGrid blocked by closed doors, 10 animated zombies with
+// strict bilateral combat occlusion, 4 unlimited-ammo weapons, random
+// interior pickups, greenish blood & persistent corpses, victory & scores.
 // =========================================================================
 import type { GameModeContext, IGameMode, ZombieHudSnapshot } from './IGameMode.ts';
 import { Flashlight } from '../player/Flashlight.ts';
 import { NavGrid } from '../ai/NavGrid.ts';
 import { ZombieManager } from '../ai/ZombieManager.ts';
 import { PlayerHealth, PLAYER_MAX_HP } from '../ai/PlayerHealth.ts';
+import { BloodEffect } from '../combat/BloodEffect.ts';
+import { WeaponSystem } from '../combat/WeaponSystem.ts';
+import { WeaponPickups } from '../combat/WeaponPickups.ts';
 
 export class ZombieMode implements IGameMode {
   public readonly id = 'zombie' as const;
@@ -17,8 +22,12 @@ export class ZombieMode implements IGameMode {
   private flashlight: Flashlight | null = null;
   private navGrid: NavGrid | null = null;
   private zombieManager: ZombieManager | null = null;
+  private bloodEffect: BloodEffect | null = null;
+  private weaponSystem: WeaponSystem | null = null;
+  private weaponPickups: WeaponPickups | null = null;
   private elapsedSec = 0;
   private hudEmitAccum = 0;
+  private victoryTriggered = false;
 
   public onEnter(ctx: GameModeContext): void {
     this.cleanup(ctx);
@@ -27,13 +36,29 @@ export class ZombieMode implements IGameMode {
     this.health.reset();
     this.elapsedSec = 0;
     this.hudEmitAccum = 0;
+    this.victoryTriggered = false;
 
     this.flashlight = new Flashlight(ctx.scene, ctx.camera);
+    this.bloodEffect = new BloodEffect(ctx.scene);
 
     const playerPos = ctx.physics.getPlayerFeetPosition();
     this.navGrid = new NavGrid(ctx.plan, ctx.physics.playableBounds, ctx.doorSystem, {
       cellSize: 0.36,
       sampleGroundY: (x, z, fallbackY) => ctx.physics.raycastGroundY(x, z, fallbackY + 1.8),
+    });
+
+    this.weaponPickups = new WeaponPickups(ctx.scene, this.navGrid, {
+      x: playerPos.x,
+      z: playerPos.z,
+    });
+
+    this.weaponSystem = new WeaponSystem(ctx.camera, ctx.soundEngine, {
+      onHudChange: () => {
+        ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+      },
+      onHitConfirm: () => {
+        ctx.onHitConfirm?.();
+      },
     });
 
     this.zombieManager = new ZombieManager(
@@ -44,6 +69,7 @@ export class ZombieMode implements IGameMode {
       playerPos,
       {
         onPlayerDamaged: (damage) => {
+          if (this.victoryTriggered) return;
           const result = this.health.applyDamage(damage);
           if (result.applied <= 0) return;
           ctx.soundEngine.playPlayerHit();
@@ -51,29 +77,79 @@ export class ZombieMode implements IGameMode {
           const snap = this.buildSnapshot(ctx);
           ctx.onZombieHudUpdate?.(snap);
           if (result.defeated) {
+            this.weaponSystem?.setPrimaryHeld(false);
             ctx.soundEngine.stopZombieMusic();
             ctx.onZombieDefeat?.(snap);
           }
         },
+        onZombieHit: (_id, point, groundY, killed) => {
+          this.bloodEffect?.spawnHitBurst(point, groundY, killed);
+        },
+        onZombieKilled: (_id, aliveRemaining) => {
+          const snap = this.buildSnapshot(ctx);
+          ctx.onZombieHudUpdate?.(snap);
+          if (aliveRemaining === 0 && !this.victoryTriggered && !this.health.isDead) {
+            this.victoryTriggered = true;
+            this.weaponSystem?.setPrimaryHeld(false);
+            ctx.soundEngine.stopZombieMusic();
+            ctx.soundEngine.playVictoryFanfare();
+            ctx.onZombieVictory?.(this.buildSnapshot(ctx));
+          }
+        },
       }
     );
+
+    // Register solid world roots so walls, partitions, furniture, windows & closed doors occlude combat
+    this.zombieManager.setObstacleRoots([
+      ctx.world.itemsRoot,
+      ctx.world.structure.fullOnlyGroup,
+      ctx.world.structure.fullOnlyRearGroup,
+      ctx.world.structure.rearHouseGroup,
+      ctx.world.structure.ceilingGroup,
+      ctx.world.structure.staticFloorsGroup,
+      ctx.world.structure.terraceGardenGroup,
+    ]);
 
     ctx.soundEngine.startZombieMusic();
     ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
   }
 
   public onUpdate(dt: number, ctx: GameModeContext): void {
-    this.flashlight?.update(dt, ctx.isMoving && ctx.isPlaying, ctx.isSprinting && ctx.isPlaying);
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.flashlight?.update(safeDt, ctx.isMoving && ctx.isPlaying, ctx.isSprinting && ctx.isPlaying);
+    this.bloodEffect?.update(safeDt);
 
-    if (!ctx.isPlaying || this.health.isDead) {
+    const playerPos = ctx.physics.getPlayerFeetPosition();
+    const isActiveMatch = ctx.isPlaying && !this.health.isDead && !this.victoryTriggered;
+
+    // Keep animating falling corpses even after final kill
+    this.zombieManager?.update(safeDt, playerPos, ctx.camera.rotation.y, isActiveMatch);
+
+    if (this.zombieManager && this.weaponSystem) {
+      this.weaponSystem.update(
+        safeDt,
+        isActiveMatch,
+        ctx.isMoving,
+        ctx.isSprinting,
+        this.zombieManager.getOcclusionQuery(),
+        this.zombieManager
+      );
+    }
+
+    if (!isActiveMatch) {
       return;
     }
 
-    const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.elapsedSec += safeDt;
 
-    const playerPos = ctx.physics.getPlayerFeetPosition();
-    this.zombieManager?.update(safeDt, playerPos, ctx.camera.rotation.y, true);
+    // Auto-collect weapon pickups within 1.3 m
+    const collected = this.weaponPickups?.updateAndCollect(safeDt, playerPos, false);
+    if (collected) {
+      this.weaponSystem?.unlockAndEquip(collected.weaponId);
+      ctx.soundEngine.playWeaponPickup();
+      ctx.onPickupToast?.(collected.toast);
+      ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+    }
 
     this.hudEmitAccum += safeDt;
     if (this.hudEmitAccum >= 0.08) {
@@ -84,8 +160,9 @@ export class ZombieMode implements IGameMode {
 
   public onPauseChange(paused: boolean, ctx: GameModeContext): void {
     if (paused) {
+      this.weaponSystem?.setPrimaryHeld(false);
       ctx.soundEngine.pauseZombieMusic();
-    } else if (!this.health.isDead) {
+    } else if (!this.health.isDead && !this.victoryTriggered) {
       ctx.soundEngine.startZombieMusic();
     }
   }
@@ -95,6 +172,45 @@ export class ZombieMode implements IGameMode {
     const on = this.flashlight.toggle();
     ctx.soundEngine.playFlashlightClick(on);
     ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+  }
+
+  public onPrimaryAction(ctx: GameModeContext): void {
+    if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return;
+    if (!this.weaponSystem || !this.zombieManager) return;
+    this.weaponSystem.setPrimaryHeld(true);
+    this.weaponSystem.tryFire(this.zombieManager.getOcclusionQuery(), this.zombieManager);
+  }
+
+  public onPrimaryRelease(_ctx: GameModeContext): void {
+    this.weaponSystem?.setPrimaryHeld(false);
+  }
+
+  public onWeaponSlot(slot: number, _ctx: GameModeContext): void {
+    this.weaponSystem?.equipBySlot(slot);
+  }
+
+  public onWeaponCycle(delta: number, _ctx: GameModeContext): void {
+    this.weaponSystem?.cycleWeapon(delta);
+  }
+
+  public tryManualPickup(ctx: GameModeContext): boolean {
+    if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return false;
+    if (!this.weaponPickups || !this.weaponSystem) return false;
+    const playerPos = ctx.physics.getPlayerFeetPosition();
+    const collected = this.weaponPickups.updateAndCollect(0, playerPos, true);
+    if (!collected) return false;
+    this.weaponSystem.unlockAndEquip(collected.weaponId);
+    ctx.soundEngine.playWeaponPickup();
+    ctx.onPickupToast?.(collected.toast);
+    ctx.onZombieHudUpdate?.(this.buildSnapshot(ctx));
+    return true;
+  }
+
+  public getPickupPrompt(ctx: GameModeContext): string | null {
+    if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return null;
+    if (!this.weaponPickups) return null;
+    const playerPos = ctx.physics.getPlayerFeetPosition();
+    return this.weaponPickups.getNearbyPrompt(playerPos);
   }
 
   public onExit(ctx: GameModeContext): void {
@@ -109,13 +225,28 @@ export class ZombieMode implements IGameMode {
       zombiesRemaining: this.zombieManager ? this.zombieManager.getAliveCount() : 0,
       zombiesTotal: this.zombieManager ? this.zombieManager.getTotalCount() : 10,
       elapsedSec: this.elapsedSec,
+      elapsedMs: Math.round(this.elapsedSec * 1000),
       flashlightOn: this.flashlight ? this.flashlight.isEnabled() : false,
       playerName: ctx.playerName,
+      weapons: this.weaponSystem ? this.weaponSystem.getHudState() : undefined,
     };
   }
 
   private cleanup(ctx: GameModeContext): void {
+    ctx.soundEngine.setChainsawActive(false);
     ctx.soundEngine.stopZombieMusic();
+    if (this.weaponSystem) {
+      this.weaponSystem.dispose();
+      this.weaponSystem = null;
+    }
+    if (this.weaponPickups) {
+      this.weaponPickups.dispose();
+      this.weaponPickups = null;
+    }
+    if (this.bloodEffect) {
+      this.bloodEffect.dispose();
+      this.bloodEffect = null;
+    }
     if (this.zombieManager) {
       this.zombieManager.dispose();
       this.zombieManager = null;

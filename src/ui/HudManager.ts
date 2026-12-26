@@ -2,9 +2,10 @@
 // HudManager — Welcome screen, mode selector, player name, door prompt,
 // Zombie HUD (HP, counter, timer, flashlight), damage flash, defeat & pause
 // =========================================================================
-import type { SpawnPreference } from '../contracts/gameConfigSchema.ts';
+import type { HighScoreEntry, SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import type { PlanSourceKind } from '../data/planLoader.ts';
 import type { GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
+import type { WeaponHudState, WeaponId } from '../combat/WeaponSystem.ts';
 
 export interface HudCallbacks {
   onStart: (mode: GameModeId, spawn: SpawnPreference) => void;
@@ -41,8 +42,19 @@ export class HudManager {
   private readonly welcomeOverlay = getEl<HTMLElement>('welcome-overlay');
   private readonly pauseOverlay = getEl<HTMLElement>('pause-overlay');
   private readonly defeatOverlay = getEl<HTMLElement>('defeat-overlay');
+  private readonly victoryOverlay = getEl<HTMLElement>('victory-overlay');
   private readonly crosshair = getEl<HTMLElement>('crosshair');
+  private readonly hitmarker = getEl<HTMLElement>('hitmarker');
+  private readonly weaponBar = getEl<HTMLElement>('weapon-bar');
+  private readonly weaponSlots: Record<WeaponId, HTMLElement> = {
+    knife: getEl<HTMLElement>('weapon-slot-knife'),
+    pistol: getEl<HTMLElement>('weapon-slot-pistol'),
+    shotgun: getEl<HTMLElement>('weapon-slot-shotgun'),
+    chainsaw: getEl<HTMLElement>('weapon-slot-chainsaw'),
+  };
   private readonly inGameHint = getEl<HTMLElement>('in-game-hint');
+  private readonly hintAttack = getEl<HTMLElement>('hint-attack');
+  private readonly hintWeapons = getEl<HTMLElement>('hint-weapons');
   private readonly hintFlashlight = getEl<HTMLElement>('hint-flashlight');
   private readonly doorPrompt = getEl<HTMLElement>('door-prompt');
   private readonly hudPlayerName = getEl<HTMLElement>('hud-player-name');
@@ -60,6 +72,16 @@ export class HudManager {
   private readonly defeatZombiesValue = getEl<HTMLElement>('defeat-zombies-value');
   private readonly btnDefeatRetry = getEl<HTMLButtonElement>('btn-defeat-retry');
   private readonly btnDefeatHome = getEl<HTMLButtonElement>('btn-defeat-home');
+  private readonly victoryRecordBadge = getEl<HTMLElement>('victory-record-badge');
+  private readonly victoryPlayerLabel = getEl<HTMLElement>('victory-player-label');
+  private readonly victoryTimeValue = getEl<HTMLElement>('victory-time-value');
+  private readonly victoryZombiesValue = getEl<HTMLElement>('victory-zombies-value');
+  private readonly victoryScoresList = getEl<HTMLElement>('victory-scores-list');
+  private readonly btnVictoryRetry = getEl<HTMLButtonElement>('btn-victory-retry');
+  private readonly btnVictoryHome = getEl<HTMLButtonElement>('btn-victory-home');
+  private readonly btnToggleScores = getEl<HTMLButtonElement>('btn-toggle-scores');
+  private readonly welcomeScoresPanel = getEl<HTMLElement>('welcome-scores-panel');
+  private readonly welcomeScoresList = getEl<HTMLElement>('welcome-scores-list');
   private readonly toast = getEl<HTMLElement>('toast');
   private readonly planStatusBadge = getEl<HTMLElement>('plan-status-badge');
   private readonly planNameLabel = getEl<HTMLElement>('plan-name-label');
@@ -91,6 +113,7 @@ export class HudManager {
   private ready = false;
   private toastTimer: number | null = null;
   private flashTimer: number | null = null;
+  private hitmarkerTimer: number | null = null;
 
   constructor(callbacks: HudCallbacks) {
     this.modeVisitBtn.addEventListener('click', () => this.setSelectedMode('visit'));
@@ -115,6 +138,12 @@ export class HudManager {
     this.btnBackHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnDefeatRetry.addEventListener('click', () => callbacks.onRetryZombie());
     this.btnDefeatHome.addEventListener('click', () => callbacks.onBackHome());
+    this.btnVictoryRetry.addEventListener('click', () => callbacks.onRetryZombie());
+    this.btnVictoryHome.addEventListener('click', () => callbacks.onBackHome());
+    this.btnToggleScores.addEventListener('click', () => {
+      const hidden = this.welcomeScoresPanel.classList.toggle('hidden');
+      this.btnToggleScores.textContent = hidden ? 'Meilleurs scores' : 'Masquer les scores';
+    });
     this.btnReloadPlan.addEventListener('click', () => callbacks.onReloadPlan());
     this.btnImportPlan.addEventListener('click', () => this.planFileInput.click());
 
@@ -219,6 +248,91 @@ export class HudManager {
     this.zombieCountText.textContent = `Zombies : ${snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
     this.zombieTimerText.textContent = formatChrono(snapshot.elapsedSec);
     this.zombieFlashlightText.textContent = `Lampe [F] : ${snapshot.flashlightOn ? 'ON' : 'OFF'}`;
+    if (snapshot.weapons) {
+      this.updateWeaponBar(snapshot.weapons);
+    }
+  }
+
+  public updateWeaponBar(weapons: WeaponHudState): void {
+    const ids: WeaponId[] = ['knife', 'pistol', 'shotgun', 'chainsaw'];
+    for (const id of ids) {
+      const slot = this.weaponSlots[id];
+      const unlocked = weapons.unlocked[id];
+      const active = weapons.active === id;
+      slot.classList.toggle('locked', !unlocked);
+      slot.classList.toggle('active', active);
+    }
+  }
+
+  public triggerHitmarker(): void {
+    this.hitmarker.classList.remove('hidden');
+    if (this.hitmarkerTimer !== null) {
+      window.clearTimeout(this.hitmarkerTimer);
+    }
+    this.hitmarkerTimer = window.setTimeout(() => {
+      this.hitmarker.classList.add('hidden');
+      this.hitmarkerTimer = null;
+    }, 130);
+  }
+
+  public renderScoresInto(
+    container: HTMLElement,
+    scores: readonly HighScoreEntry[],
+    highlightId?: string
+  ): void {
+    container.innerHTML = '';
+    if (scores.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'scores-empty';
+      empty.textContent = 'Aucun score enregistré pour le moment.';
+      container.appendChild(empty);
+      return;
+    }
+
+    const table = document.createElement('table');
+    table.className = 'scores-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['#', 'Joueur', 'Temps', 'Date']) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    scores.forEach((entry, idx) => {
+      const tr = document.createElement('tr');
+      if (highlightId && entry.id === highlightId) {
+        tr.className = 'is-current';
+      }
+
+      const tdRank = document.createElement('td');
+      tdRank.textContent = String(idx + 1);
+
+      const tdName = document.createElement('td');
+      tdName.textContent = entry.playerName;
+
+      const tdTime = document.createElement('td');
+      tdTime.textContent = formatChrono(entry.durationSec);
+
+      const tdDate = document.createElement('td');
+      const d = new Date(entry.achievedAt);
+      tdDate.textContent = Number.isNaN(d.getTime())
+        ? '-'
+        : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+      tr.append(tdRank, tdName, tdTime, tdDate);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    container.appendChild(table);
+  }
+
+  public setWelcomeScores(scores: readonly HighScoreEntry[]): void {
+    this.renderScoresInto(this.welcomeScoresList, scores);
   }
 
   public triggerDamageFlash(): void {
@@ -264,8 +378,13 @@ export class HudManager {
     this.welcomeOverlay.classList.remove('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
+    this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
+    this.hitmarker.classList.add('hidden');
+    this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.hintAttack.classList.add('hidden');
+    this.hintWeapons.classList.add('hidden');
     this.hintFlashlight.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
@@ -277,11 +396,15 @@ export class HudManager {
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
+    this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.remove('hidden');
     this.inGameHint.classList.remove('hidden');
     this.hudPlayerName.classList.remove('hidden');
     const isZombie = mode === 'zombie';
     this.zombieHud.classList.toggle('hidden', !isZombie);
+    this.weaponBar.classList.toggle('hidden', !isZombie);
+    this.hintAttack.classList.toggle('hidden', !isZombie);
+    this.hintWeapons.classList.toggle('hidden', !isZombie);
     this.hintFlashlight.classList.toggle('hidden', !isZombie);
   }
 
@@ -289,7 +412,9 @@ export class HudManager {
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.remove('hidden');
     this.defeatOverlay.classList.add('hidden');
+    this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
+    this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.setDoorPrompt(null);
@@ -302,7 +427,35 @@ export class HudManager {
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.defeatOverlay.classList.remove('hidden');
+    this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
+    this.hitmarker.classList.add('hidden');
+    this.weaponBar.classList.add('hidden');
+    this.inGameHint.classList.add('hidden');
+    this.hudPlayerName.classList.add('hidden');
+    this.zombieHud.classList.add('hidden');
+    this.damageFlash.classList.add('hidden');
+    this.setDoorPrompt(null);
+  }
+
+  public showVictory(
+    snapshot: ZombieHudSnapshot,
+    scores: readonly HighScoreEntry[],
+    isNewRecord: boolean,
+    highlightId?: string
+  ): void {
+    this.victoryPlayerLabel.textContent = snapshot.playerName;
+    this.victoryTimeValue.textContent = formatChrono(snapshot.elapsedSec);
+    this.victoryZombiesValue.textContent = `${snapshot.zombiesTotal - snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
+    this.victoryRecordBadge.classList.toggle('hidden', !isNewRecord);
+    this.renderScoresInto(this.victoryScoresList, scores, highlightId);
+    this.welcomeOverlay.classList.add('hidden');
+    this.pauseOverlay.classList.add('hidden');
+    this.defeatOverlay.classList.add('hidden');
+    this.victoryOverlay.classList.remove('hidden');
+    this.crosshair.classList.add('hidden');
+    this.hitmarker.classList.add('hidden');
+    this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');

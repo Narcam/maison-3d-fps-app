@@ -63,6 +63,10 @@ export class SoundEngine {
   private musicTimer: number | null = null;
   private musicStep = 0;
   private musicNextTime = 0;
+  private chainsawOsc: OscillatorNode | null = null;
+  private chainsawSubOsc: OscillatorNode | null = null;
+  private chainsawGain: GainNode | null = null;
+  private chainsawActive = false;
 
   constructor() {
     const savedVol = readStorage(STORAGE_VOLUME_KEY);
@@ -572,7 +576,295 @@ export class SoundEngine {
     osc.stop(now + 0.1);
   }
 
+  public playKnifeSlash(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain || !this.noiseBuffer) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+    filter.Q.value = 1.6;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.17);
+  }
+
+  public playPistolShot(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain || !this.noiseBuffer) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+
+    // Crisp crack noise
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.12);
+    bp.Q.value = 0.7;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.exponentialRampToValueAtTime(0.38, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.16);
+
+    // Dry punch oscillator
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.08);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.0001, now);
+    oGain.gain.exponentialRampToValueAtTime(0.28, now + 0.003);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playShotgunBlast(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain || !this.noiseBuffer) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+
+    // Wide heavy blast noise
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2200, now);
+    lp.frequency.exponentialRampToValueAtTime(240, now + 0.34);
+    lp.Q.value = 0.6;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.exponentialRampToValueAtTime(0.5, now + 0.006);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+
+    noise.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.4);
+
+    // Deep sub boom
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+    const subLp = this.ctx.createBiquadFilter();
+    subLp.type = 'lowpass';
+    subLp.frequency.value = 260;
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.0001, now);
+    oGain.gain.exponentialRampToValueAtTime(0.36, now + 0.005);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+
+    osc.connect(subLp);
+    subLp.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  public setChainsawActive(active: boolean): void {
+    if (this.chainsawActive === active) return;
+    this.chainsawActive = active;
+
+    if (!active) {
+      if (this.chainsawGain && this.ctx) {
+        this.chainsawGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
+      }
+      const osc = this.chainsawOsc;
+      const sub = this.chainsawSubOsc;
+      const gain = this.chainsawGain;
+      this.chainsawOsc = null;
+      this.chainsawSubOsc = null;
+      this.chainsawGain = null;
+      if (osc && sub && this.ctx) {
+        const stopAt = this.ctx.currentTime + 0.09;
+        try {
+          osc.stop(stopAt);
+          sub.stop(stopAt);
+        } catch {
+          // Ignore already stopped oscillators.
+        }
+        window.setTimeout(() => {
+          try {
+            osc.disconnect();
+            sub.disconnect();
+            gain?.disconnect();
+          } catch {
+            // Ignore disconnect errors.
+          }
+        }, 140);
+      }
+      return;
+    }
+
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.04);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 340;
+    filter.Q.value = 1.2;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(92, now);
+
+    const sub = this.ctx.createOscillator();
+    sub.type = 'square';
+    sub.frequency.setValueAtTime(46, now);
+
+    osc.connect(filter);
+    sub.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    sub.start(now);
+
+    this.chainsawOsc = osc;
+    this.chainsawSubOsc = sub;
+    this.chainsawGain = gain;
+  }
+
+  public playZombieHit(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain || !this.noiseBuffer) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+
+    // Wet viscous squelch
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(1180, now + 0.06);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.14);
+    bp.Q.value = 2.8;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.24, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.17);
+  }
+
+  public playZombieDeath(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(46, now + 0.48);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + 0.48);
+    filter.Q.value = 2.2;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.26, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.55);
+  }
+
+  public playWeaponPickup(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const freqs = [523.25, 659.25, 880.0];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.16, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  public playVictoryFanfare(): void {
+    if (this.muted || this.volume <= 0.001 || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<{ freq: number; offset: number; dur: number }> = [
+      { freq: 523.25, offset: 0.0, dur: 0.18 },
+      { freq: 659.25, offset: 0.14, dur: 0.18 },
+      { freq: 783.99, offset: 0.28, dur: 0.18 },
+      { freq: 1046.5, offset: 0.44, dur: 0.65 },
+      { freq: 783.99, offset: 0.44, dur: 0.65 },
+      { freq: 659.25, offset: 0.44, dur: 0.65 },
+    ];
+    for (const n of notes) {
+      const t = now + n.offset;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(n.freq, t);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + n.dur);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + n.dur + 0.04);
+    }
+  }
+
   public dispose(): void {
+    this.setChainsawActive(false);
     this.stopZombieMusic();
     if (this.ctx) {
       void this.ctx.close().catch(() => {

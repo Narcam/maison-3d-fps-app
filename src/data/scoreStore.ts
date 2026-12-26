@@ -1,0 +1,134 @@
+// =========================================================================
+// scoreStore — Pure top-10 Zombie Mode leaderboard sorting & persistence
+// Conforms strictly to Zod contract CD-02 HighScoreEntrySchema and mirrors
+// to localStorage as fallback when /api/game-config is unreachable.
+// =========================================================================
+import {
+  HighScoreEntrySchema,
+  type GameConfig,
+  type HighScoreEntry,
+} from '../contracts/gameConfigSchema.ts';
+import { saveGameConfig } from './planLoader.ts';
+
+export const HIGH_SCORE_LIMIT = 10;
+const STORAGE_SCORES_KEY = 'maison3d_zombie_highscores_v1';
+
+export interface ScoreInput {
+  playerName: string;
+  timeMs: number;
+  dateIso?: string;
+  hpRemaining?: number;
+  zombiesEliminated?: number;
+}
+
+export interface RecordScoreResult {
+  scores: HighScoreEntry[];
+  entry: HighScoreEntry;
+  rank: number; // 1-based rank, or 0 if outside top 10
+  isNewRecord: boolean;
+}
+
+function readLocalScores(): HighScoreEntry[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(STORAGE_SCORES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: HighScoreEntry[] = [];
+    for (const item of parsed) {
+      const res = HighScoreEntrySchema.safeParse(item);
+      if (res.success) valid.push(res.data);
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalScores(scores: readonly HighScoreEntry[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(STORAGE_SCORES_KEY, JSON.stringify(scores));
+  } catch {
+    // Ignore storage quota or sandbox errors.
+  }
+}
+
+export function sortAndTrimHighScores(
+  entries: readonly HighScoreEntry[],
+  limit = HIGH_SCORE_LIMIT
+): HighScoreEntry[] {
+  const seen = new Set<string>();
+  const deduped: HighScoreEntry[] = [];
+  for (const e of entries) {
+    if (seen.has(e.id)) continue;
+    seen.add(e.id);
+    deduped.push(e);
+  }
+
+  deduped.sort((a, b) => {
+    if (a.durationSec !== b.durationSec) {
+      return a.durationSec - b.durationSec;
+    }
+    return a.achievedAt.localeCompare(b.achievedAt);
+  });
+
+  return deduped.slice(0, Math.max(1, limit));
+}
+
+export function recordHighScore(
+  existing: readonly HighScoreEntry[],
+  input: ScoreInput,
+  limit = HIGH_SCORE_LIMIT
+): RecordScoreResult {
+  const cleanedName = input.playerName.trim().slice(0, 40) || 'Joueur';
+  const safeTimeMs = Math.max(0, Math.round(input.timeMs));
+  const durationSec = Number((safeTimeMs / 1000).toFixed(3));
+  const dateIso = input.dateIso ?? new Date().toISOString();
+  const id = `sc_${safeTimeMs}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const entry: HighScoreEntry = HighScoreEntrySchema.parse({
+    id,
+    playerName: cleanedName,
+    mode: 'zombie',
+    durationSec,
+    zombiesEliminated: Math.min(10, Math.max(0, Math.round(input.zombiesEliminated ?? 10))),
+    hpRemaining: Math.min(100, Math.max(0, Math.round(input.hpRemaining ?? 100))),
+    achievedAt: dateIso,
+  });
+
+  const sorted = sortAndTrimHighScores([...existing, entry], limit);
+  const idx = sorted.findIndex((s) => s.id === entry.id);
+  const rank = idx >= 0 ? idx + 1 : 0;
+
+  return {
+    scores: sorted,
+    entry,
+    rank,
+    isNewRecord: rank === 1,
+  };
+}
+
+export function mergeHighScores(configScores: readonly HighScoreEntry[]): HighScoreEntry[] {
+  const local = readLocalScores();
+  return sortAndTrimHighScores([...configScores, ...local], HIGH_SCORE_LIMIT);
+}
+
+export async function persistHighScore(
+  gameConfig: GameConfig,
+  input: ScoreInput
+): Promise<RecordScoreResult & { savedToServer: boolean }> {
+  const baseScores = mergeHighScores(gameConfig.highScores);
+  const result = recordHighScore(baseScores, input, HIGH_SCORE_LIMIT);
+
+  gameConfig.highScores = result.scores;
+  gameConfig.updatedAt = new Date().toISOString();
+  writeLocalScores(result.scores);
+
+  const savedToServer = await saveGameConfig(gameConfig);
+  return {
+    ...result,
+    savedToServer,
+  };
+}

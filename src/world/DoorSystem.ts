@@ -901,6 +901,7 @@ export class DoorSystem {
         part.object.position.y = THREE.MathUtils.lerp(part.basePosY, part.targetPosY, eased);
       }
     }
+    door.group.updateMatrixWorld(true);
   }
 
   public getTargetedDoor(camera: THREE.Camera): DoorTargetInfo | null {

@@ -32,10 +32,36 @@
   <!-- Flash rouge discret lors d'un coup subi -->
   <div id="damage-flash" class="damage-flash hidden" aria-hidden="true"></div>
 
-  <!-- Réticule central discret en jeu -->
+  <!-- Réticule central discret + hitmarker en jeu -->
   <div id="crosshair" class="crosshair hidden" aria-hidden="true"></div>
+  <div id="hitmarker" class="hitmarker hidden" aria-hidden="true">
+    <span class="hm-tick hm-tl"></span>
+    <span class="hm-tick hm-tr"></span>
+    <span class="hm-tick hm-bl"></span>
+    <span class="hm-tick hm-br"></span>
+  </div>
 
-  <!-- Invite contextuelle d'interaction porte/ouvrant -->
+  <!-- Barre d'armes discrète en Mode Zombie -->
+  <div id="weapon-bar" class="weapon-bar hidden" aria-label="Armes">
+    <div id="weapon-slot-knife" class="weapon-slot active" data-weapon="knife">
+      <span class="weapon-key">1</span>
+      <span class="weapon-name">Couteau</span>
+    </div>
+    <div id="weapon-slot-pistol" class="weapon-slot locked" data-weapon="pistol">
+      <span class="weapon-key">2</span>
+      <span class="weapon-name">Pistolet</span>
+    </div>
+    <div id="weapon-slot-shotgun" class="weapon-slot locked" data-weapon="shotgun">
+      <span class="weapon-key">3</span>
+      <span class="weapon-name">Pompe</span>
+    </div>
+    <div id="weapon-slot-chainsaw" class="weapon-slot locked" data-weapon="chainsaw">
+      <span class="weapon-key">4</span>
+      <span class="weapon-name">Tronçonneuse</span>
+    </div>
+  </div>
+
+  <!-- Invite contextuelle d'interaction porte/ouvrant ou ramassage -->
   <div id="door-prompt" class="door-prompt hidden" role="status" aria-live="polite"></div>
 
   <!-- Rappel compact en jeu -->
@@ -43,6 +69,8 @@
     <span><strong>ZQSD</strong> / Flèches : bouger</span>
     <span><strong>Shift</strong> : courir</span>
     <span><strong>Espace</strong> : sauter</span>
+    <span id="hint-attack" class="hidden"><strong>Clic</strong> : attaquer</span>
+    <span id="hint-weapons" class="hidden"><strong>1-4 / Molette</strong> : arme</span>
     <span><strong>E</strong> : ouvrir</span>
     <span id="hint-flashlight" class="hidden"><strong>F</strong> : lampe</span>
     <span><strong>Échap</strong> : menu</span>
@@ -108,12 +136,22 @@
 
       <p id="welcome-error" class="error-banner hidden" role="alert"></p>
 
-      <button id="btn-start" type="button" class="btn btn-primary btn-lg" disabled>
-        Préparation de la maison…
-      </button>
+      <div class="welcome-footer-actions">
+        <button id="btn-start" type="button" class="btn btn-primary btn-lg" disabled>
+          Préparation de la maison…
+        </button>
+        <button id="btn-toggle-scores" type="button" class="btn btn-secondary btn-sm">
+          Meilleurs scores
+        </button>
+      </div>
+
+      <div id="welcome-scores-panel" class="scores-panel hidden" aria-live="polite">
+        <h3 class="scores-title">Tableau des meilleurs scores (Mode Zombie)</h3>
+        <div id="welcome-scores-list" class="scores-table-wrap"></div>
+      </div>
 
       <p class="controls-note">
-        Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> / clic · Pause : <strong>Échap</strong>
+        Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> · Pause : <strong>Échap</strong>
       </p>
     </section>
   </main>
@@ -182,6 +220,35 @@
       <div class="pause-actions">
         <button id="btn-defeat-retry" type="button" class="btn btn-danger btn-lg">Rejouer</button>
         <button id="btn-defeat-home" type="button" class="btn btn-secondary">Retour à l'accueil</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Écran de victoire Mode Zombie -->
+  <div id="victory-overlay" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="victory-title">
+    <section class="panel victory-card">
+      <div class="victory-header">
+        <h2 id="victory-title">Victoire ! Maison nettoyée</h2>
+        <span id="victory-record-badge" class="badge badge-record hidden">Nouveau record !</span>
+      </div>
+      <p id="victory-player-label" class="subtitle">Joueur</p>
+      <div class="defeat-stats">
+        <div class="defeat-stat">
+          <span class="defeat-stat-label">Temps final</span>
+          <strong id="victory-time-value">00:00.0</strong>
+        </div>
+        <div class="defeat-stat">
+          <span class="defeat-stat-label">Zombies éliminés</span>
+          <strong id="victory-zombies-value">10 / 10</strong>
+        </div>
+      </div>
+      <div class="scores-panel">
+        <h3 class="scores-title">Meilleurs scores</h3>
+        <div id="victory-scores-list" class="scores-table-wrap"></div>
+      </div>
+      <div class="pause-actions">
+        <button id="btn-victory-retry" type="button" class="btn btn-primary btn-lg">Rejouer</button>
+        <button id="btn-victory-home" type="button" class="btn btn-secondary">Retour à l'accueil</button>
       </div>
     </section>
   </div>

@@ -21,6 +21,9 @@ export interface FpsControllerCallbacks {
   onLockChange?: (locked: boolean) => void;
   onActionKey?: () => void;
   onPrimaryClick?: () => void;
+  onPrimaryRelease?: () => void;
+  onWeaponSlot?: (slot: number) => void;
+  onWeaponCycle?: (delta: number) => void;
   onFlashlightToggle?: () => void;
   onFootstep?: (sprinting: boolean) => void;
 }
@@ -58,6 +61,12 @@ export class FpsController {
     if (ev.code === 'KeyF' && this.active && this.pointerLocked && !ev.repeat) {
       this.callbacks.onFlashlightToggle?.();
     }
+    if (this.active && this.pointerLocked && !ev.repeat) {
+      if (ev.code === 'Digit1') this.callbacks.onWeaponSlot?.(1);
+      else if (ev.code === 'Digit2') this.callbacks.onWeaponSlot?.(2);
+      else if (ev.code === 'Digit3') this.callbacks.onWeaponSlot?.(3);
+      else if (ev.code === 'Digit4') this.callbacks.onWeaponSlot?.(4);
+    }
   };
 
   private readonly handleKeyUp = (ev: KeyboardEvent): void => {
@@ -66,12 +75,26 @@ export class FpsController {
 
   private readonly handleBlur = (): void => {
     this.keysDown.clear();
+    this.callbacks.onPrimaryRelease?.();
   };
 
   private readonly handleMouseDown = (ev: MouseEvent): void => {
     if (ev.button === 0 && this.active && this.pointerLocked) {
       this.callbacks.onPrimaryClick?.();
     }
+  };
+
+  private readonly handleMouseUp = (ev: MouseEvent): void => {
+    if (ev.button === 0) {
+      this.callbacks.onPrimaryRelease?.();
+    }
+  };
+
+  private readonly handleWheel = (ev: WheelEvent): void => {
+    if (!this.active || !this.pointerLocked) return;
+    if (Math.abs(ev.deltaY) < 1) return;
+    ev.preventDefault();
+    this.callbacks.onWeaponCycle?.(ev.deltaY > 0 ? 1 : -1);
   };
 
   private readonly handleMouseMove = (ev: MouseEvent): void => {
@@ -88,6 +111,7 @@ export class FpsController {
       this.keysDown.clear();
       this.moving = false;
       this.sprinting = false;
+      this.callbacks.onPrimaryRelease?.();
     }
     this.callbacks.onLockChange?.(this.pointerLocked);
   };
@@ -106,6 +130,8 @@ export class FpsController {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousedown', this.handleMouseDown);
+    document.addEventListener('mouseup', this.handleMouseUp);
+    document.addEventListener('wheel', this.handleWheel, { passive: false });
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
@@ -121,6 +147,7 @@ export class FpsController {
       this.verticalVelocity = 0;
       this.moving = false;
       this.sprinting = false;
+      this.callbacks.onPrimaryRelease?.();
     }
   }
 
@@ -240,6 +267,8 @@ export class FpsController {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousedown', this.handleMouseDown);
+    document.removeEventListener('mouseup', this.handleMouseUp);
+    document.removeEventListener('wheel', this.handleWheel);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }

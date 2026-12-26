@@ -1,5 +1,5 @@
 // =========================================================================
-// Application Bootstrap — Maison_3D_FPS (Lot 2A)
+// Application Bootstrap — Maison_3D_FPS (Lot 2B)
 // =========================================================================
 import './contracts/zodBootstrap.ts';
 import './styles.css';
@@ -12,6 +12,7 @@ import {
   parsePlanFile,
   saveGameConfig,
 } from './data/planLoader.ts';
+import { mergeHighScores, persistHighScore } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
 import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
@@ -20,7 +21,7 @@ ensureZodJitless();
 
 const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
 
-type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated';
+type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated' | 'victory';
 
 function loadSavedPlayerName(): string {
   try {
@@ -133,6 +134,7 @@ async function bootstrap(): Promise<void> {
       phase = 'welcome';
       activeMode = 'visit';
       engine.stopSession();
+      hud.setWelcomeScores(mergeHighScores(gameConfig.highScores));
       hud.showWelcome();
     },
     onReloadPlan: () => {
@@ -172,6 +174,7 @@ async function bootstrap(): Promise<void> {
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
+  hud.setWelcomeScores(mergeHighScores(gameConfig.highScores));
 
   try {
     const initialPlan = await loadInitialPlan();
@@ -200,10 +203,31 @@ async function bootstrap(): Promise<void> {
         onPlayerHit: () => {
           hud.triggerDamageFlash();
         },
+        onHitConfirm: () => {
+          hud.triggerHitmarker();
+        },
+        onPickupToast: (message) => {
+          hud.showToast(message);
+        },
         onZombieDefeat: (snapshot) => {
           phase = 'defeated';
           engine?.pauseForDefeat();
           hud.showDefeat(snapshot);
+        },
+        onZombieVictory: (snapshot) => {
+          phase = 'victory';
+          engine?.pauseForVictory();
+          void (async () => {
+            const res = await persistHighScore(gameConfig, {
+              playerName: snapshot.playerName,
+              timeMs: snapshot.elapsedMs,
+              dateIso: new Date().toISOString(),
+              hpRemaining: snapshot.hp,
+              zombiesEliminated: snapshot.zombiesTotal,
+            });
+            hud.setWelcomeScores(res.scores);
+            hud.showVictory(snapshot, res.scores, res.isNewRecord, res.entry.id);
+          })();
         },
       }
     );
