@@ -797,6 +797,9 @@ body.touch-mobile .lighting-toast {
   flex-direction: column;
   gap: 16px;
   text-align: center;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .defeat-card h2 {
@@ -854,8 +857,9 @@ body.touch-mobile .lighting-toast {
   flex-direction: column;
   gap: 14px;
   text-align: center;
-  max-height: 92vh;
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .victory-header {
@@ -1330,6 +1334,140 @@ body.touch-mobile .lighting-toast {
   background: rgba(15, 23, 42, 0.96);
 }
 
+/* =========================================================================
+   Lot M5 — Touch Zombie Combat Controls & Responsive Zombie HUD
+   ========================================================================= */
+.touch-fire-btn {
+  position: fixed;
+  right: calc(18px + env(safe-area-inset-right, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 22;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 2px solid rgba(254, 202, 202, 0.85);
+  background: radial-gradient(circle at 32% 30%, #ef4444, #991b1b);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 10px 26px rgba(153, 27, 27, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.06s ease, filter 0.1s ease;
+}
+
+.touch-fire-btn.is-firing,
+.touch-fire-btn:active {
+  transform: scale(0.92);
+  filter: brightness(1.18);
+  border-color: #fde047;
+}
+
+.touch-weapon-bar {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-weapon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.76);
+  color: #f8fafc;
+  font-family: inherit;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  backdrop-filter: blur(6px);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.touch-weapon-btn.active {
+  background: rgba(22, 163, 74, 0.36);
+  border-color: rgba(134, 239, 172, 0.92);
+  color: #ffffff;
+}
+
+.touch-weapon-btn.locked,
+.touch-weapon-btn:disabled {
+  opacity: 0.36;
+  color: #94a3b8;
+  cursor: default;
+}
+
+.touch-weapon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.touch-weapon-key {
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.touch-weapon-name {
+  font-size: 0.60rem;
+  font-weight: 700;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+body.touch-zombie-active .touch-door-btn {
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  bottom: calc(164px + env(safe-area-inset-bottom, 0px));
+}
+
+body.touch-mobile .zombie-hud {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  right: auto;
+  min-width: 210px;
+  max-width: calc(100vw - 260px);
+  padding: 7px 10px;
+  gap: 5px;
+}
+
+body.touch-mobile .zombie-hud-row {
+  font-size: 0.72rem;
+  gap: 5px;
+}
+
+body.touch-mobile #zombie-flashlight-text {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  body.touch-mobile .zombie-hud {
+    top: calc(64px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    min-width: 0;
+    max-width: none;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 500px) {
   .touch-joystick-zone {
     width: 38vw;
@@ -1365,6 +1503,25 @@ body.touch-mobile .lighting-toast {
     min-height: 48px;
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     right: calc(14px + env(safe-area-inset-right, 0px));
+  }
+
+  .touch-fire-btn {
+    width: 60px;
+    height: 60px;
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    font-size: 0.72rem;
+  }
+
+  .touch-weapon-bar {
+    right: calc(84px + env(safe-area-inset-right, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    gap: 5px;
+  }
+
+  body.touch-zombie-active .touch-door-btn {
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   }
 }
 

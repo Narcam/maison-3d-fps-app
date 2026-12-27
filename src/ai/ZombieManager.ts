@@ -233,6 +233,7 @@ export class ZombieManager {
   private readonly zombies: ManagedZombie[] = [];
   private readonly unsubscribeDoors: () => void;
   private obstacleRoots: THREE.Object3D[] = [];
+  private ecoMode = false;
 
   constructor(
     scene: THREE.Scene,
@@ -240,13 +241,15 @@ export class ZombieManager {
     doorSystem: DoorSystem,
     soundEngine: SoundEngine,
     playerPos: { x: number; y: number; z: number },
-    callbacks: ZombieManagerCallbacks = {}
+    callbacks: ZombieManagerCallbacks = {},
+    ecoMode = false
   ) {
     this.scene = scene;
     this.navGrid = navGrid;
     this.doorSystem = doorSystem;
     this.soundEngine = soundEngine;
     this.callbacks = callbacks;
+    this.ecoMode = ecoMode;
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'zombie_entities_root';
@@ -334,6 +337,27 @@ export class ZombieManager {
 
   public setObstacleRoots(roots: THREE.Object3D[]): void {
     this.obstacleRoots = roots;
+    this.applyEcoShadowBudget();
+  }
+
+  public setEcoMode(ecoMode: boolean): void {
+    this.ecoMode = ecoMode;
+    this.applyEcoShadowBudget();
+  }
+
+  private applyEcoShadowBudget(): void {
+    const castShadow = !this.ecoMode;
+    for (let i = 0; i < this.zombies.length; i++) {
+      this.zombies[i].rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.material instanceof THREE.MeshBasicMaterial) {
+            obj.castShadow = false;
+          } else {
+            obj.castShadow = castShadow;
+          }
+        }
+      });
+    }
   }
 
   public getOcclusionQuery(): CombatOcclusionQuery {

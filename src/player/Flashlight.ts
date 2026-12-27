@@ -4,6 +4,10 @@
 // beam cone, and soft proximity halo (RTX 5060 friendly).
 // =========================================================================
 import * as THREE from 'three';
+import {
+  ECO_SHADOW_MAP_SIZE,
+  STANDARD_SHADOW_MAP_SIZE,
+} from '../engine/graphicsProfile.ts';
 
 const BASE_POS_X = -0.27;
 const BASE_POS_Y = -0.21;
@@ -37,7 +41,7 @@ export class Flashlight {
   private enabled = true;
   private swayPhase = Math.PI;
 
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, ecoMode = false) {
     this.camera = camera;
     if (!camera.parent) {
       scene.add(camera);
@@ -146,9 +150,10 @@ export class Flashlight {
       SPOT_DECAY
     );
     this.spotLight.position.set(-0.22, -0.16, -0.50);
+    const shadowSize = ecoMode ? ECO_SHADOW_MAP_SIZE : STANDARD_SHADOW_MAP_SIZE;
     this.spotLight.castShadow = true;
-    this.spotLight.shadow.mapSize.width = 2048;
-    this.spotLight.shadow.mapSize.height = 2048;
+    this.spotLight.shadow.mapSize.width = shadowSize;
+    this.spotLight.shadow.mapSize.height = shadowSize;
     this.spotLight.shadow.camera.near = 0.15;
     this.spotLight.shadow.camera.far = 25;
     this.spotLight.shadow.bias = -0.00035;
@@ -187,6 +192,21 @@ export class Flashlight {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public setEcoMode(ecoMode: boolean): void {
+    const targetSize = ecoMode ? ECO_SHADOW_MAP_SIZE : STANDARD_SHADOW_MAP_SIZE;
+    if (
+      this.spotLight.shadow.mapSize.width === targetSize &&
+      this.spotLight.shadow.mapSize.height === targetSize
+    ) {
+      return;
+    }
+    this.spotLight.shadow.mapSize.set(targetSize, targetSize);
+    if (this.spotLight.shadow.map) {
+      this.spotLight.shadow.map.dispose();
+      this.spotLight.shadow.map = null;
+    }
   }
 
   public update(dt: number, isMoving: boolean, isSprinting: boolean): void {

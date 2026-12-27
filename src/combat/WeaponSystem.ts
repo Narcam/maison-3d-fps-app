@@ -37,6 +37,11 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
 export const HEADSHOT_MULTIPLIER = 1;
 export const SHOTGUN_PELLET_DAMAGE = 0.5;
 export const SHOTGUN_MAX_DAMAGE_PER_SHOT = 2;
+export const TOUCH_AIM_ASSIST_MAX_ANGLE_DEG = 5;
+
+export interface HitscanShotOptions {
+  touchAimAssist?: boolean;
+}
 
 export const WEAPON_SPECS: Readonly<Record<WeaponId, WeaponSpec>> = {
   knife: {
@@ -151,6 +156,65 @@ export interface ResolveShotResult {
 }
 
 /**
+ * Finds the closest alive zombie within a small angular cone around the aim
+ * direction, strictly rejecting any target blocked by walls, furniture,
+ * windows, or closed doors.
+ */
+export function findTouchAimAssistTarget(
+  origin: Vec3,
+  direction: Vec3,
+  maxDistance: number,
+  occlusion: CombatOcclusionQuery,
+  targets: WeaponHitQuery,
+  maxAngleDeg: number = TOUCH_AIM_ASSIST_MAX_ANGLE_DEG
+): { zombie: ZombieCombatTarget; distance: number; point: Vec3 } | null {
+  const dirLen = Math.hypot(direction.x, direction.y, direction.z);
+  if (dirLen < 1e-6 || maxDistance <= 0 || maxAngleDeg <= 0) {
+    return null;
+  }
+  const fx = direction.x / dirLen;
+  const fy = direction.y / dirLen;
+  const fz = direction.z / dirLen;
+  const cosThreshold = Math.cos((maxAngleDeg * Math.PI) / 180);
+
+  let best: { zombie: ZombieCombatTarget; distance: number; point: Vec3 } | null = null;
+  const zombies = targets.getZombies();
+  for (let i = 0; i < zombies.length; i++) {
+    const z = zombies[i];
+    if (!z.alive) continue;
+
+    const aimPoint: Vec3 = {
+      x: z.x,
+      y: z.y + z.hitbox.height * 0.58,
+      z: z.z,
+    };
+    const dx = aimPoint.x - origin.x;
+    const dy = aimPoint.y - origin.y;
+    const dz = aimPoint.z - origin.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 0.001 || dist > maxDistance) continue;
+    if (best && dist >= best.distance) continue;
+
+    const aimDir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+    const dot = aimDir.x * fx + aimDir.y * fy + aimDir.z * fz;
+    if (dot < cosThreshold) continue;
+
+    // Strict occlusion guardrail: never aim-assist through walls, furniture, windows, or closed doors.
+    if (!hasClearCombatLine(origin, aimPoint, occlusion)) {
+      continue;
+    }
+    const obstacle = findNearestCombatObstacle(origin, aimDir, dist, occlusion);
+    if (obstacle && obstacle.distance <= dist - 0.05) {
+      continue;
+    }
+
+    best = { zombie: z, distance: dist, point: aimPoint };
+  }
+
+  return best;
+}
+
+/**
  * Pure occlusion-first hitscan resolution function (testable in Node!).
  * Always checks obstacles (walls, partitions, closed doors, windows) BEFORE
  * applying damage to any zombie.
@@ -161,13 +225,31 @@ export function resolveOccludedHitscanShot(
   maxDistance: number,
   damage: number,
   occlusion: CombatOcclusionQuery,
-  targets: WeaponHitQuery
+  targets: WeaponHitQuery,
+  options?: HitscanShotOptions
 ): ResolveShotResult {
   const obstacle = findNearestCombatObstacle(origin, direction, maxDistance, occlusion);
   const effectiveMax = obstacle ? obstacle.distance : maxDistance;
 
   const zombieHit = targets.findHitscanZombie(origin, direction, effectiveMax);
   if (!zombieHit) {
+    if (options?.touchAimAssist === true) {
+      const assisted = findTouchAimAssistTarget(
+        origin,
+        direction,
+        maxDistance,
+        occlusion,
+        targets
+      );
+      if (assisted) {
+        const applied = targets.applyDamage(assisted.zombie.id, damage, assisted.point);
+        return {
+          hitZombieId: applied ? assisted.zombie.id : null,
+          blockedByObstacle: false,
+          hitPoint: assisted.point,
+        };
+      }
+    }
     return {
       hitZombieId: null,
       blockedByObstacle: obstacle !== null,
@@ -524,7 +606,8 @@ export class WeaponSystem {
 
   public tryFire(
     occlusion: CombatOcclusionQuery,
-    targets: WeaponHitQuery
+    targets: WeaponHitQuery,
+    touchAimAssist = false
   ): boolean {
     if (this.cooldownTimer > 0) return false;
     const spec = WEAPON_SPECS[this.activeWeapon];
@@ -562,7 +645,15 @@ export class WeaponSystem {
       this.recoilAmount = 0.65;
       this.muzzleFlashTimer = 0.055;
       this.soundEngine.playPistolShot();
-      const res = resolveOccludedHitscanShot(origin, forward, spec.range, spec.damage, occlusion, targets);
+      const res = resolveOccludedHitscanShot(
+        origin,
+        forward,
+        spec.range,
+        spec.damage,
+        occlusion,
+        targets,
+        { touchAimAssist }
+      );
       if (res.hitZombieId) {
         this.soundEngine.playZombieHit();
         this.callbacks.onHitConfirm?.();
@@ -611,6 +702,18 @@ export class WeaponSystem {
     if (blast.hitZombieIds.length > 0) {
       this.soundEngine.playZombieHit();
       this.callbacks.onHitConfirm?.();
+    } else if (touchAimAssist) {
+      const assisted = findTouchAimAssistTarget(
+        origin,
+        forward,
+        spec.range,
+        occlusion,
+        targets
+      );
+      if (assisted && targets.applyDamage(assisted.zombie.id, Math.min(spec.damage, SHOTGUN_PELLET_DAMAGE * 2), assisted.point)) {
+        this.soundEngine.playZombieHit();
+        this.callbacks.onHitConfirm?.();
+      }
     }
     return true;
   }
@@ -621,7 +724,8 @@ export class WeaponSystem {
     isMoving: boolean,
     isSprinting: boolean,
     occlusion: CombatOcclusionQuery,
-    targets: WeaponHitQuery
+    targets: WeaponHitQuery,
+    touchMode = false
   ): void {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
@@ -632,10 +736,12 @@ export class WeaponSystem {
     this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - safeDt);
     this.equipDip = Math.max(0, this.equipDip - safeDt * 4.2);
 
-    // Continuous chainsaw damage while left button is held
-    if (isPlaying && this.primaryHeld && this.activeWeapon === 'chainsaw') {
-      this.soundEngine.setChainsawActive(true);
-      this.tryFire(occlusion, targets);
+    // Continuous chainsaw on desktop; clean held auto-repeat for all weapons on touch mobile
+    if (isPlaying && this.primaryHeld && (this.activeWeapon === 'chainsaw' || touchMode)) {
+      if (this.activeWeapon === 'chainsaw') {
+        this.soundEngine.setChainsawActive(true);
+      }
+      this.tryFire(occlusion, targets, touchMode);
     } else if (!isPlaying || this.activeWeapon !== 'chainsaw' || !this.primaryHeld) {
       this.soundEngine.setChainsawActive(false);
     }

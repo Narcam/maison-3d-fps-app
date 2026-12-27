@@ -35,6 +35,8 @@ export interface GameModeContext {
   isPlaying: boolean;
   isMoving: boolean;
   isSprinting: boolean;
+  touchMode: boolean;
+  mobileEcoEnabled: boolean;
   onZombieHudUpdate?: (snapshot: ZombieHudSnapshot) => void;
   onPlayerHit?: (damage: number, hpRemaining: number) => void;
   onZombieDefeat?: (snapshot: ZombieHudSnapshot) => void;
@@ -58,4 +60,5 @@ export interface IGameMode {
   onWeaponCycle?(delta: number, ctx: GameModeContext): void;
   tryManualPickup?(ctx: GameModeContext): boolean;
   getPickupPrompt?(ctx: GameModeContext): string | null;
+  onGraphicsProfileChange?(ecoMode: boolean): void;
 }

@@ -9,6 +9,7 @@ import {
   PLAYER_EYE_HEIGHT,
   type PhysicsWorld,
 } from '../physics/PhysicsWorld.ts';
+import { shouldTouchAutoSprint } from '../input/touchControls.ts';
 
 const MAX_DELTA_S = 0.05;
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
@@ -304,6 +305,7 @@ export class FpsController {
     this.moveDir.addScaledVector(this.rightVec, rightInput);
 
     let isMoving = this.moveDir.lengthSq() > 0;
+    let touchAutoSprinting = false;
     if (isMoving) {
       this.moveDir.normalize();
     } else if (this.touchMode) {
@@ -313,10 +315,12 @@ export class FpsController {
         this.moveDir.addScaledVector(this.forwardVec, (this.touchMoveForward / touchMag) * clampedMag);
         this.moveDir.addScaledVector(this.rightVec, (this.touchMoveRight / touchMag) * clampedMag);
         isMoving = true;
+        touchAutoSprinting = shouldTouchAutoSprint(touchMag);
       }
     }
 
-    const isSprinting = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const isSprinting =
+      this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') || touchAutoSprinting;
     const speed = isSprinting ? SPRINT_SPEED_MPS : WALK_SPEED_MPS;
     this.moving = isMoving;
     this.sprinting = isMoving && isSprinting;

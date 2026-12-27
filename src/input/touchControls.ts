@@ -5,6 +5,14 @@
 
 export const DEFAULT_JOYSTICK_DEADZONE = 0.12;
 export const DEFAULT_JOYSTICK_MAX_RADIUS_PX = 52;
+export const TOUCH_AUTO_SPRINT_THRESHOLD = 0.85;
+
+export function shouldTouchAutoSprint(
+  magnitude: number,
+  threshold: number = TOUCH_AUTO_SPRINT_THRESHOLD
+): boolean {
+  return Number.isFinite(magnitude) && magnitude > threshold;
+}
 
 export interface JoystickVector {
   /** Horizontal axis in [-1, 1] (right positive). */
