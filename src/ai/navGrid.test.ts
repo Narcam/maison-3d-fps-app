@@ -8,7 +8,7 @@ import type { PlanMaison } from '../contracts/planSchema.ts';
 import { createDefaultGameConfig } from '../contracts/gameConfigSchema.ts';
 import { computePlayableBounds } from '../physics/colliderFilter.ts';
 import { DoorSystem } from '../world/DoorSystem.ts';
-import { NavGrid } from './NavGrid.ts';
+import { NavGrid, SALON_EXCLUSION_KEYWORDS } from './NavGrid.ts';
 import { PlayerHealth, PLAYER_MAX_HP } from './PlayerHealth.ts';
 
 function createHouseWithPoolAndDoorPlan(): PlanMaison {
@@ -292,6 +292,65 @@ describe('NavGrid & Lot 2A', () => {
 
     expect(insideCount).toBe(5);
     expect(outsideCount).toBe(5);
+    doorSystem.dispose();
+  });
+
+  it('excludes all 10 initial zombie spawns from the Salon room bounds', () => {
+    const plan = createHouseWithPoolAndDoorPlan();
+    const bounds = computePlayableBounds(plan);
+    const parent = new THREE.Group();
+    const doorSystem = new DoorSystem(parent, null, plan, createDefaultGameConfig(), true, bounds);
+    const navGrid = new NavGrid(plan, bounds, doorSystem, { cellSize: 0.4 });
+
+    const playerPos = { x: -4, z: -2 };
+    for (const seed of [1, 7, 42, 99]) {
+      const spawns = navGrid.sampleSpawnPoints(10, {
+        playerPos,
+        minPlayerDist: 5.5,
+        minZombieDist: 2.0,
+        preferBalancedInsideOutside: true,
+        excludeRoomKeywords: SALON_EXCLUSION_KEYWORDS,
+        rng: createSeededRng(seed),
+      });
+
+      expect(spawns).toHaveLength(10);
+      for (const sp of spawns) {
+        const insideSalon = sp.x >= -8 && sp.x <= 0 && sp.z >= -6 && sp.z <= 2;
+        expect(insideSalon).toBe(false);
+        expect(navGrid.isInsideExcludedRoom(sp.x, sp.z, SALON_EXCLUSION_KEYWORDS)).toBe(false);
+        expect(navGrid.isInsidePool(sp.x, sp.z, 0)).toBe(false);
+      }
+    }
+
+    doorSystem.dispose();
+  });
+
+  it('keeps minPlayerDist safety radius when plan has no Salon room', () => {
+    const plan = createHouseWithPoolAndDoorPlan();
+    plan.rooms[0] = {
+      ...plan.rooms[0],
+      label: 'Entrée',
+    };
+    const bounds = computePlayableBounds(plan);
+    const parent = new THREE.Group();
+    const doorSystem = new DoorSystem(parent, null, plan, createDefaultGameConfig(), true, bounds);
+    const navGrid = new NavGrid(plan, bounds, doorSystem, { cellSize: 0.4 });
+
+    const playerPos = { x: -4, z: -2 };
+    const spawns = navGrid.sampleSpawnPoints(10, {
+      playerPos,
+      minPlayerDist: 5.5,
+      minZombieDist: 2.0,
+      preferBalancedInsideOutside: true,
+      excludeRoomKeywords: SALON_EXCLUSION_KEYWORDS,
+      rng: createSeededRng(17),
+    });
+
+    expect(spawns).toHaveLength(10);
+    for (const sp of spawns) {
+      expect(Math.hypot(sp.x - playerPos.x, sp.z - playerPos.z)).toBeGreaterThanOrEqual(5.5);
+    }
+
     doorSystem.dispose();
   });
 

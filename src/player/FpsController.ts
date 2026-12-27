@@ -67,6 +67,7 @@ export class FpsController {
   private touchMode = false;
   private touchMoveRight = 0;
   private touchMoveForward = 0;
+  private touchJumpQueued = false;
   private moving = false;
   private sprinting = false;
   private lastWheelTimeMs = 0;
@@ -224,12 +225,20 @@ export class FpsController {
     this.applyCameraRotation();
   }
 
+  public triggerJump(): void {
+    if (!this.active) {
+      return;
+    }
+    this.touchJumpQueued = true;
+  }
+
   public setActive(active: boolean): void {
     this.active = active;
     if (!active) {
       this.keysDown.clear();
       this.touchMoveRight = 0;
       this.touchMoveForward = 0;
+      this.touchJumpQueued = false;
       this.verticalVelocity = 0;
       this.moving = false;
       this.sprinting = false;
@@ -272,6 +281,7 @@ export class FpsController {
     this.yaw = yawRad;
     this.pitch = 0;
     this.verticalVelocity = 0;
+    this.touchJumpQueued = false;
     this.grounded = true;
     this.bobTimer = 0;
     this.lastStepCycle = -1;
@@ -325,8 +335,11 @@ export class FpsController {
     this.moving = isMoving;
     this.sprinting = isMoving && isSprinting;
 
+    const wantsJump = this.keysDown.has('Space') || this.touchJumpQueued;
+    this.touchJumpQueued = false;
+
     if (this.grounded) {
-      if (this.keysDown.has('Space')) {
+      if (wantsJump) {
         this.verticalVelocity = JUMP_VELOCITY_MPS;
         this.grounded = false;
       } else {

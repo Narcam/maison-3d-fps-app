@@ -56,7 +56,18 @@ export interface SpawnSampleOptions {
   minPlayerDist?: number;
   minZombieDist?: number;
   preferBalancedInsideOutside?: boolean;
+  excludeRoomKeywords?: readonly string[];
   rng?: () => number;
+}
+
+export const SALON_EXCLUSION_KEYWORDS = ['salon', 'sejour'] as const;
+
+export function normalizeRoomLabel(label: string): string {
+  return label
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 const DEFAULT_CELL_SIZE = 0.36;
@@ -201,6 +212,15 @@ interface PoolBox {
   sinYaw: number;
 }
 
+interface RoomZone {
+  id: string;
+  labelNormalized: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export class NavGrid {
   public readonly bounds: PlayableBounds;
   public readonly cellSize: number;
@@ -210,6 +230,7 @@ export class NavGrid {
   private readonly originZ: number;
   private readonly cells: NavCell[];
   private readonly poolBoxes: PoolBox[] = [];
+  private readonly roomZones: RoomZone[] = [];
   private readonly doorQuery: NavDoorQuery;
 
   constructor(
@@ -237,6 +258,18 @@ export class NavGrid {
     const ceilingSlabs = plan.structure.slabs.filter((s) => s.group === 'ceiling');
     const floorSlabs = plan.structure.slabs.filter((s) => s.group !== 'ceiling');
     const interiorRooms = plan.rooms.filter((r) => !isOutdoorRoom(r) && r.bounds);
+
+    for (const r of plan.rooms) {
+      if (!r.bounds) continue;
+      this.roomZones.push({
+        id: r.id,
+        labelNormalized: normalizeRoomLabel(r.label),
+        minX: Math.min(r.bounds.x1, r.bounds.x2),
+        maxX: Math.max(r.bounds.x1, r.bounds.x2),
+        minZ: Math.min(r.bounds.z1, r.bounds.z2),
+        maxZ: Math.max(r.bounds.z1, r.bounds.z2),
+      });
+    }
 
     const total = this.cols * this.rows;
     this.cells = new Array<NavCell>(total);
@@ -647,12 +680,28 @@ export class NavGrid {
     return reversed;
   }
 
+  public isInsideExcludedRoom(x: number, z: number, keywords: readonly string[]): boolean {
+    if (keywords.length === 0 || this.roomZones.length === 0) return false;
+    const normalizedKeywords = keywords.map(normalizeRoomLabel).filter((k) => k.length > 0);
+    if (normalizedKeywords.length === 0) return false;
+    for (const zone of this.roomZones) {
+      if (x < zone.minX || x > zone.maxX || z < zone.minZ || z > zone.maxZ) continue;
+      if (normalizedKeywords.some((kw) => zone.labelNormalized.includes(kw))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public sampleSpawnPoints(count: number, options: SpawnSampleOptions): SpawnPoint[] {
     if (count <= 0) return [];
     const rng = options.rng ?? Math.random;
     const minPlayerDist = options.minPlayerDist ?? 5.5;
     const minZombieDist = options.minZombieDist ?? 2.0;
     const balanced = options.preferBalancedInsideOutside ?? true;
+    const excludedKeywords = (options.excludeRoomKeywords ?? [])
+      .map(normalizeRoomLabel)
+      .filter((k) => k.length > 0);
 
     const shuffle = <T>(arr: T[]): void => {
       for (let i = arr.length - 1; i > 0; i--) {
@@ -672,6 +721,9 @@ export class NavGrid {
       if (!cell.baseWalkable || cell.doorId !== null) continue;
       if (!this.isInsidePlayableBounds(cell.x, cell.z, BOUNDS_MARGIN_M)) continue;
       if (this.isInsidePool(cell.x, cell.z, POOL_MARGIN_M * 0.5)) continue;
+      if (excludedKeywords.length > 0 && this.isInsideExcludedRoom(cell.x, cell.z, excludedKeywords)) {
+        continue;
+      }
 
       const distPlayer = Math.hypot(cell.x - options.playerPos.x, cell.z - options.playerPos.z);
       if (distPlayer >= minPlayerDist) {

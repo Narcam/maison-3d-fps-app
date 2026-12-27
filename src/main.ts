@@ -387,9 +387,12 @@ async function bootstrap(): Promise<void> {
     activeMode = mode;
     phase = 'playing';
     soundEngine.unlock();
-    gameConfig.settings.defaultSpawn = spawn;
-    scheduleConfigSave();
-    const pt = engine.startSession(mode, spawn);
+    const effectiveSpawn: SpawnPreference = mode === 'zombie' ? 'interior' : spawn;
+    if (mode !== 'zombie') {
+      gameConfig.settings.defaultSpawn = spawn;
+      scheduleConfigSave();
+    }
+    const pt = engine.startSession(mode, effectiveSpawn);
     touchControls?.setEnabled(true);
     hud.showPlaying(mode);
     hud.showToast(
@@ -437,7 +440,7 @@ async function bootstrap(): Promise<void> {
   const hud = new HudManager({
     onStart: startModeSession,
     onRetryZombie: () => {
-      startModeSession('zombie', gameConfig.settings.defaultSpawn);
+      startModeSession('zombie', 'interior');
     },
     onResume: () => {
       if (!engine) return;
@@ -676,6 +679,11 @@ async function bootstrap(): Promise<void> {
         onLookDelta: (deltaX, deltaY) => {
           engine?.applyTouchLookDelta(deltaX, deltaY);
         },
+        onJump: () => {
+          if (phase === 'playing') {
+            engine?.triggerTouchJump();
+          }
+        },
       });
     }
   }
@@ -754,6 +762,7 @@ async function bootstrap(): Promise<void> {
                 dateIso: new Date().toISOString(),
                 hpRemaining: snapshot.hp,
                 zombiesEliminated: snapshot.zombiesTotal,
+                platform: touchMobileMode ? 'mobile' : 'desktop',
               },
               scoresFromServer
             );

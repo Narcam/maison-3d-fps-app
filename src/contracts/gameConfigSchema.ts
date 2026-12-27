@@ -42,15 +42,33 @@ export const InteriorDoorSchema = z.object({
   color: z.string().min(1).default('ceramicWhite'),
 });
 
-export const HighScoreEntrySchema = z.object({
-  id: z.string().min(1).max(80),
-  playerName: z.string().min(1).max(40),
-  mode: z.literal('zombie'),
-  durationSec: z.number().finite().nonnegative(),
-  zombiesEliminated: z.number().int().min(0).max(10),
-  hpRemaining: z.number().int().min(0).max(100),
-  achievedAt: z.string().datetime(),
-});
+export const ScorePlatformSchema = z.enum(['desktop', 'mobile']);
+
+function buildDeterministicScoreId(entry: {
+  platform: 'desktop' | 'mobile';
+  durationSec: number;
+  achievedAt: string;
+}): string {
+  const timeMs = Math.max(0, Math.round(entry.durationSec * 1000));
+  const dateCompact = entry.achievedAt.replace(/[^0-9A-Za-z]/g, '').slice(0, 16);
+  return `legacy_${entry.platform}_${timeMs}_${dateCompact}`.slice(0, 80);
+}
+
+export const HighScoreEntrySchema = z
+  .object({
+    id: z.string().min(1).max(80).optional(),
+    playerName: z.string().min(1).max(40),
+    mode: z.literal('zombie'),
+    durationSec: z.number().finite().nonnegative(),
+    zombiesEliminated: z.number().int().min(0).max(10),
+    hpRemaining: z.number().int().min(0).max(100),
+    achievedAt: z.string().datetime(),
+    platform: ScorePlatformSchema.default('desktop'),
+  })
+  .transform((entry) => ({
+    ...entry,
+    id: entry.id ?? buildDeterministicScoreId(entry),
+  }));
 
 export const GameConfigSchema = z.object({
   schemaVersion: z.literal(1),
@@ -62,6 +80,7 @@ export const GameConfigSchema = z.object({
 });
 
 export type SpawnPreference = z.infer<typeof SpawnPreferenceSchema>;
+export type ScorePlatform = z.infer<typeof ScorePlatformSchema>;
 export type SwingSign = z.infer<typeof SwingSignSchema>;
 export type GameSettings = z.infer<typeof GameSettingsSchema>;
 export type OpeningOverride = z.infer<typeof OpeningOverrideSchema>;

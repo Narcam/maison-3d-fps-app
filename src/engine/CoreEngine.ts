@@ -380,10 +380,11 @@ export class CoreEngine {
 
   public startSession(modeId: GameModeId, spawnPreference: SpawnPreference): SafeSpawnPoint {
     const effectiveMode: GameModeId = this.modeManager.isModeAllowed(modeId) ? modeId : 'visit';
+    const effectiveSpawn: SpawnPreference = effectiveMode === 'zombie' ? 'interior' : spawnPreference;
     this.soundEngine.unlock();
     this.doorSystem.resetAllDoors();
     this.clearDoorTarget();
-    const spawn = this.teleportToSpawn(spawnPreference);
+    const spawn = this.teleportToSpawn(effectiveSpawn);
     this.sessionPlaying = true;
     this.modeManager.activate(effectiveMode, this.createModeContext());
     if (effectiveMode === 'visit' && this.world.getLightingPreset() !== this.visitLightingPreset) {
@@ -408,6 +409,13 @@ export class CoreEngine {
 
   public applyTouchLookDelta(deltaX: number, deltaY: number): void {
     this.controller.applyTouchLookDelta(deltaX, deltaY);
+  }
+
+  public triggerTouchJump(): void {
+    if (!this.sessionPlaying) {
+      return;
+    }
+    this.controller.triggerJump();
   }
 
   public triggerPrimaryAction(): void {

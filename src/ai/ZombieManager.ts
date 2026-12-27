@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { DoorSystem } from '../world/DoorSystem.ts';
 import type { SoundEngine } from '../audio/SoundEngine.ts';
-import type { NavGrid, NavPoint3 } from './NavGrid.ts';
+import { SALON_EXCLUSION_KEYWORDS, type NavGrid, type NavPoint3 } from './NavGrid.ts';
 import {
   animateZombieDeath,
   animateZombieRig,
@@ -260,6 +260,7 @@ export class ZombieManager {
       minPlayerDist: 5.5,
       minZombieDist: 2.0,
       preferBalancedInsideOutside: true,
+      excludeRoomKeywords: SALON_EXCLUSION_KEYWORDS,
     });
 
     const profiles = createZombieSpawnProfiles(spawns.length);
