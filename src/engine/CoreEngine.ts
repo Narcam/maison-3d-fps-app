@@ -12,6 +12,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { PlanMaison } from '../contracts/planSchema.ts';
 import type { GameConfig, SpawnPreference } from '../contracts/gameConfigSchema.ts';
 import { buildWorld, type BuiltWorld } from '../world/WorldBuilder.ts';
+import {
+  DEFAULT_LIGHTING_PRESET,
+  type LightingPresetId,
+} from '../world/lightingPresets.ts';
 import { DoorSystem, type DoorTargetInfo } from '../world/DoorSystem.ts';
 import { PhysicsWorld, type SafeSpawnPoint } from '../physics/PhysicsWorld.ts';
 import type { PlayableBounds } from '../physics/colliderFilter.ts';
@@ -31,6 +35,7 @@ export interface CoreEngineCallbacks {
   onZombieVictory?: (snapshot: ZombieHudSnapshot) => void;
   onHitConfirm?: () => void;
   onPickupToast?: (message: string) => void;
+  onLightingCycle?: () => void;
 }
 
 export class CoreEngine {
@@ -48,6 +53,7 @@ export class CoreEngine {
   private readonly callbacks: CoreEngineCallbacks;
 
   private advancedEffectsEnabled = true;
+  private visitLightingPreset: LightingPresetId = DEFAULT_LIGHTING_PRESET;
 
   private world: BuiltWorld;
   private doorSystem: DoorSystem;
@@ -184,6 +190,11 @@ export class CoreEngine {
       onFlashlightToggle: () => {
         this.modeManager.getActiveMode()?.onFlashlightToggle?.(this.createModeContext());
       },
+      onLightingCycle: () => {
+        if (this.sessionPlaying && this.modeManager.getActiveMode()?.id === 'visit') {
+          this.callbacks.onLightingCycle?.();
+        }
+      },
       onFootstep: (sprinting) => {
         this.soundEngine.playFootstep(sprinting);
       },
@@ -284,6 +295,7 @@ export class CoreEngine {
     this.world.dispose();
 
     this.world = buildWorld(this.scene, plan);
+    this.world.applyLightingPreset(this.visitLightingPreset);
     this.physics.buildFromPlan(plan, this.world.itemGroups);
     this.doorSystem = new DoorSystem(
       this.world.itemsRoot,
@@ -308,6 +320,9 @@ export class CoreEngine {
     const spawn = this.teleportToSpawn(spawnPreference);
     this.sessionPlaying = true;
     this.modeManager.activate(modeId, this.createModeContext());
+    if (modeId === 'visit' && this.world.getLightingPreset() !== this.visitLightingPreset) {
+      this.world.applyLightingPreset(this.visitLightingPreset);
+    }
     this.controller.setActive(true);
     this.controller.requestPointerLock();
     return spawn;
@@ -347,6 +362,9 @@ export class CoreEngine {
     this.clearDoorTarget();
     this.doorSystem.resetAllDoors();
     this.modeManager.activate('visit', this.createModeContext());
+    if (this.world.getLightingPreset() !== this.visitLightingPreset) {
+      this.world.applyLightingPreset(this.visitLightingPreset);
+    }
   }
 
   public teleportToSpawn(preference: SpawnPreference): SafeSpawnPoint {
@@ -366,6 +384,17 @@ export class CoreEngine {
 
   public isAdvancedEffectsEnabled(): boolean {
     return this.advancedEffectsEnabled;
+  }
+
+  public setVisitLightingPreset(id: LightingPresetId): void {
+    this.visitLightingPreset = id;
+    if (this.modeManager.getActiveMode()?.id === 'visit') {
+      this.world.applyLightingPreset(id);
+    }
+  }
+
+  public getVisitLightingPreset(): LightingPresetId {
+    return this.visitLightingPreset;
   }
 
   public setPlayerName(name: string): void {
@@ -400,6 +429,7 @@ export class CoreEngine {
       this.controller.update(dt, this.physics);
       this.modeManager.update(dt, this.createModeContext());
       this.emitDoorTarget();
+      this.world.updateSkyPosition(this.camera.position);
       if (this.advancedEffectsEnabled) {
         this.composer.render();
       } else {
@@ -415,6 +445,8 @@ export class CoreEngine {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    this.soundEngine.stopVisitMusic();
+    this.soundEngine.stopZombieMusic();
     this.controller.dispose();
     this.doorSystem.dispose();
     this.world.dispose();

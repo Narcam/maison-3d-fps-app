@@ -73,11 +73,18 @@
     <span id="hint-weapons" class="hidden"><strong>1-4 / Molette</strong> : arme</span>
     <span><strong>E</strong> : ouvrir</span>
     <span id="hint-flashlight" class="hidden"><strong>F</strong> : lampe</span>
+    <span id="hint-lighting" class="hidden"><strong>L</strong> : ambiance</span>
     <span><strong>Échap</strong> : menu</span>
   </div>
 
   <!-- Notification brève -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Notification discrète d'ambiance lumineuse (Mode Visite libre) -->
+  <div id="lighting-toast" class="lighting-toast" role="status" aria-live="polite" aria-hidden="true">
+    <span id="lighting-toast-swatch" class="lighting-swatch lighting-swatch-sunny" aria-hidden="true"></span>
+    <span id="lighting-toast-label">Jour ensoleillé</span>
+  </div>
 
   <!-- Écran d'accueil -->
   <main id="welcome-overlay" class="overlay">
@@ -116,8 +123,8 @@
         <h2 class="section-title">Choisir un mode</h2>
         <div class="choice-grid">
           <button id="mode-visit-btn" type="button" class="choice-card active" data-mode="visit">
-            <span class="choice-title">Visite libre — Jour</span>
-            <span class="choice-desc">Lumière naturelle, portes interactives, visite calme de toute la maison.</span>
+            <span class="choice-title">Visite libre</span>
+            <span class="choice-desc">Ambiances jour/nuit, musique apaisante, portes interactives, visite calme de toute la maison.</span>
           </button>
           <button id="mode-zombie-btn" type="button" class="choice-card" data-mode="zombie">
             <span class="choice-title">Mode Zombie — Nuit</span>
@@ -194,7 +201,33 @@
         </div>
       </div>
 
-      <div class="section">
+      <div id="pause-lighting-section" class="section">
+        <span class="section-title">Ambiance &amp; ciel</span>
+        <div class="lighting-grid" role="group" aria-label="Ambiance et ciel">
+          <button type="button" class="lighting-btn" data-lighting-preset="dawn" aria-pressed="false">
+            <span class="lighting-swatch lighting-swatch-dawn" aria-hidden="true"></span>
+            <span class="lighting-btn-label">Aube</span>
+          </button>
+          <button type="button" class="lighting-btn active" data-lighting-preset="sunny" aria-pressed="true">
+            <span class="lighting-swatch lighting-swatch-sunny" aria-hidden="true"></span>
+            <span class="lighting-btn-label">Soleil</span>
+          </button>
+          <button type="button" class="lighting-btn" data-lighting-preset="cloudy" aria-pressed="false">
+            <span class="lighting-swatch lighting-swatch-cloudy" aria-hidden="true"></span>
+            <span class="lighting-btn-label">Nuageux</span>
+          </button>
+          <button type="button" class="lighting-btn" data-lighting-preset="dusk" aria-pressed="false">
+            <span class="lighting-swatch lighting-swatch-dusk" aria-hidden="true"></span>
+            <span class="lighting-btn-label">Crépuscule</span>
+          </button>
+          <button type="button" class="lighting-btn" data-lighting-preset="starry_night" aria-pressed="false">
+            <span class="lighting-swatch lighting-swatch-starry_night" aria-hidden="true"></span>
+            <span class="lighting-btn-label">Nuit</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="pause-teleport-section" class="section">
         <span class="section-title">Se déplacer vers</span>
         <div class="btn-row">
           <button id="pause-spawn-interior" type="button" class="btn btn-secondary">Salon / Intérieur</button>

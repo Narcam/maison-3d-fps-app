@@ -10,6 +10,45 @@ const STORAGE_MUSIC_MUTED_KEY = 'maison3d_music_muted';
 const DEFAULT_VOLUME = 0.6;
 const ZOMBIE_MUSIC_STEP_S = 60 / 118 / 2; // 8th-note grid at ~118 BPM
 const ZOMBIE_MUSIC_GAIN = 0.24;
+const VISIT_MUSIC_STEP_S = 60 / 68 / 2; // Gentle 8th-note grid at ~68 BPM
+const VISIT_MUSIC_GAIN = 0.18;
+
+// 8-bar (64-step) calm warm chord progression for Visit Mode (Cmaj7 / Am9 / Fmaj7 / G6 / Em7 / Am7 / Dm9 / G9sus4)
+const VISIT_CHORDS_HZ: ReadonlyArray<readonly number[]> = [
+  [261.63, 329.63, 392.0, 493.88], // Cmaj7
+  [220.0, 261.63, 329.63, 493.88], // Am9
+  [174.61, 220.0, 261.63, 329.63], // Fmaj7
+  [196.0, 246.94, 293.66, 329.63], // G6
+  [164.81, 246.94, 293.66, 392.0], // Em7
+  [220.0, 261.63, 329.63, 392.0],  // Am7
+  [146.83, 220.0, 261.63, 329.63], // Dm9
+  [196.0, 261.63, 293.66, 392.0],  // G9sus4
+];
+
+const VISIT_BASS_HZ: readonly number[] = [
+  130.81, 110.0, 87.31, 98.0,
+  82.41, 110.0, 73.42, 98.0,
+];
+
+// Sparse delicate arpeggio melody (64 steps, 8 steps per bar)
+const VISIT_ARP_HZ: readonly number[] = [
+  // Cmaj7
+  523.25, 0, 659.25, 0, 587.33, 0, 493.88, 0,
+  // Am9
+  493.88, 0, 523.25, 0, 659.25, 0, 0, 0,
+  // Fmaj7
+  523.25, 0, 440.0, 0, 523.25, 0, 659.25, 0,
+  // G6
+  587.33, 0, 493.88, 0, 392.0, 0, 0, 0,
+  // Em7
+  493.88, 0, 587.33, 0, 783.99, 0, 659.25, 0,
+  // Am7
+  659.25, 0, 523.25, 0, 440.0, 0, 0, 0,
+  // Dm9
+  523.25, 0, 659.25, 0, 587.33, 0, 440.0, 0,
+  // G9sus4
+  493.88, 0, 523.25, 0, 587.33, 0, 0, 0,
+];
 
 // 64-step (Motif A + Motif B) D harmonic minor spooky-playful zombie loop
 const BASS_LINE_HZ: readonly number[] = [
@@ -99,9 +138,13 @@ export class SoundEngine {
   private muted: boolean;
   private musicMuted: boolean;
   private stepParity = 0;
+  private activeMusicTrack: 'none' | 'zombie' | 'visit' = 'none';
   private musicTimer: number | null = null;
   private musicStep = 0;
   private musicNextTime = 0;
+  private visitMusicTimer: number | null = null;
+  private visitMusicStep = 0;
+  private visitMusicNextTime = 0;
   private chainsawOsc: OscillatorNode | null = null;
   private chainsawSubOsc: OscillatorNode | null = null;
   private chainsawGain: GainNode | null = null;
@@ -126,7 +169,7 @@ export class SoundEngine {
         this.masterGain.gain.value = this.muted ? 0 : this.volume;
         this.masterGain.connect(this.ctx.destination);
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = this.musicMuted ? 0 : ZOMBIE_MUSIC_GAIN;
+        this.musicGain.gain.value = this.getActiveMusicGainValue();
         this.musicGain.connect(this.masterGain);
         this.noiseBuffer = this.createNoiseBuffer(this.ctx, 0.8);
       } catch {
@@ -188,12 +231,17 @@ export class SoundEngine {
     return this.musicMuted;
   }
 
+  private getActiveMusicGainValue(): number {
+    if (this.musicMuted || this.activeMusicTrack === 'none') return 0;
+    return this.activeMusicTrack === 'visit' ? VISIT_MUSIC_GAIN : ZOMBIE_MUSIC_GAIN;
+  }
+
   public setMusicMuted(muted: boolean): void {
     this.musicMuted = muted;
     writeStorage(STORAGE_MUSIC_MUTED_KEY, muted ? '1' : '0');
     if (this.musicGain && this.ctx) {
       this.musicGain.gain.setTargetAtTime(
-        this.musicMuted ? 0 : ZOMBIE_MUSIC_GAIN,
+        this.getActiveMusicGainValue(),
         this.ctx.currentTime,
         0.04
       );
@@ -206,15 +254,17 @@ export class SoundEngine {
   }
 
   public startZombieMusic(): void {
+    this.stopVisitMusic();
     this.unlock();
     if (!this.ctx || !this.musicGain) return;
-    if (this.musicTimer !== null) return;
-
+    this.activeMusicTrack = 'zombie';
     this.musicGain.gain.setTargetAtTime(
-      this.musicMuted ? 0 : ZOMBIE_MUSIC_GAIN,
+      this.getActiveMusicGainValue(),
       this.ctx.currentTime,
       0.05
     );
+    if (this.musicTimer !== null) return;
+
     this.musicNextTime = this.ctx.currentTime + 0.05;
     this.musicTimer = window.setInterval(() => {
       this.scheduleZombieMusicTick();
@@ -226,14 +276,155 @@ export class SoundEngine {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
-    if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+    if (this.activeMusicTrack === 'zombie') {
+      this.activeMusicTrack = 'none';
+      if (this.musicGain && this.ctx) {
+        this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      }
     }
   }
 
   public stopZombieMusic(): void {
     this.pauseZombieMusic();
     this.musicStep = 0;
+  }
+
+  public startVisitMusic(): void {
+    this.stopZombieMusic();
+    this.unlock();
+    if (!this.ctx || !this.musicGain) return;
+    this.activeMusicTrack = 'visit';
+    this.musicGain.gain.setTargetAtTime(
+      this.getActiveMusicGainValue(),
+      this.ctx.currentTime,
+      0.12
+    );
+    if (this.visitMusicTimer !== null) return;
+
+    this.visitMusicNextTime = this.ctx.currentTime + 0.08;
+    this.visitMusicTimer = window.setInterval(() => {
+      this.scheduleVisitMusicTick();
+    }, 140);
+  }
+
+  public pauseVisitMusic(): void {
+    if (this.visitMusicTimer !== null) {
+      window.clearInterval(this.visitMusicTimer);
+      this.visitMusicTimer = null;
+    }
+    if (this.activeMusicTrack === 'visit') {
+      this.activeMusicTrack = 'none';
+      if (this.musicGain && this.ctx) {
+        this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+    }
+  }
+
+  public stopVisitMusic(): void {
+    this.pauseVisitMusic();
+    this.visitMusicStep = 0;
+  }
+
+  private scheduleVisitMusicTick(): void {
+    if (!this.ctx || !this.musicGain) return;
+    const lookahead = 0.55;
+    while (this.visitMusicNextTime < this.ctx.currentTime + lookahead) {
+      const step = this.visitMusicStep % VISIT_ARP_HZ.length;
+      const t = this.visitMusicNextTime;
+      const bar = Math.floor(step / 8);
+
+      // Trigger warm pad + soft bass at the start of each bar
+      if (step % 8 === 0) {
+        const chord = VISIT_CHORDS_HZ[bar % VISIT_CHORDS_HZ.length];
+        if (chord) {
+          this.playVisitPad(chord, VISIT_MUSIC_STEP_S * 8, t);
+        }
+        const bassHz = VISIT_BASS_HZ[bar % VISIT_BASS_HZ.length] ?? 0;
+        if (bassHz > 0) {
+          this.playVisitBass(bassHz, VISIT_MUSIC_STEP_S * 7.5, t);
+        }
+      }
+
+      // Sparse delicate arpeggio chime
+      const arpHz = VISIT_ARP_HZ[step] ?? 0;
+      if (arpHz > 0) {
+        this.playVisitArp(arpHz, VISIT_MUSIC_STEP_S * 3.8, t);
+      }
+
+      this.visitMusicStep++;
+      this.visitMusicNextTime += VISIT_MUSIC_STEP_S;
+    }
+  }
+
+  private playVisitPad(freqs: readonly number[], dur: number, startTime: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(760, startTime);
+    filter.Q.value = 0.5;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(0.11, startTime + dur * 0.25);
+    gain.gain.linearRampToValueAtTime(0.085, startTime + dur * 0.72);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.45);
+
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+
+    for (const freq of freqs) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.connect(filter);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.5);
+    }
+  }
+
+  private playVisitBass(freq: number, dur: number, startTime: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, startTime);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(0.14, startTime + 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.25);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + dur + 0.3);
+  }
+
+  private playVisitArp(freq: number, dur: number, startTime: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, startTime);
+    filter.frequency.exponentialRampToValueAtTime(620, startTime + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(0.075, startTime + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.12);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + dur + 0.16);
   }
 
   private scheduleZombieMusicTick(): void {
@@ -1023,6 +1214,7 @@ export class SoundEngine {
   public dispose(): void {
     this.setChainsawActive(false);
     this.stopZombieMusic();
+    this.stopVisitMusic();
     if (this.ctx) {
       void this.ctx.close().catch(() => {
         // Ignore close errors.

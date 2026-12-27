@@ -6,6 +6,11 @@ import type { HighScoreEntry, SpawnPreference } from '../contracts/gameConfigSch
 import type { PlanSourceKind } from '../data/planLoader.ts';
 import type { GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
 import type { WeaponHudState, WeaponId } from '../combat/WeaponSystem.ts';
+import {
+  LIGHTING_PRESETS,
+  isValidLightingPreset,
+  type LightingPresetId,
+} from '../world/lightingPresets.ts';
 
 export interface HudCallbacks {
   onStart: (mode: GameModeId, spawn: SpawnPreference) => void;
@@ -18,6 +23,7 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
   onToggleAdvancedEffects: () => void;
+  onLightingPresetChange: (preset: LightingPresetId) => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -57,6 +63,7 @@ export class HudManager {
   private readonly hintAttack = getEl<HTMLElement>('hint-attack');
   private readonly hintWeapons = getEl<HTMLElement>('hint-weapons');
   private readonly hintFlashlight = getEl<HTMLElement>('hint-flashlight');
+  private readonly hintLighting = getEl<HTMLElement>('hint-lighting');
   private readonly doorPrompt = getEl<HTMLElement>('door-prompt');
   private readonly hudPlayerName = getEl<HTMLElement>('hud-player-name');
   private readonly pausePlayerName = getEl<HTMLElement>('pause-player-name');
@@ -84,6 +91,9 @@ export class HudManager {
   private readonly welcomeScoresPanel = getEl<HTMLElement>('welcome-scores-panel');
   private readonly welcomeScoresList = getEl<HTMLElement>('welcome-scores-list');
   private readonly toast = getEl<HTMLElement>('toast');
+  private readonly lightingToast = getEl<HTMLElement>('lighting-toast');
+  private readonly lightingToastSwatch = getEl<HTMLElement>('lighting-toast-swatch');
+  private readonly lightingToastLabel = getEl<HTMLElement>('lighting-toast-label');
   private readonly planStatusBadge = getEl<HTMLElement>('plan-status-badge');
   private readonly planNameLabel = getEl<HTMLElement>('plan-name-label');
   private readonly welcomeError = getEl<HTMLElement>('welcome-error');
@@ -102,6 +112,9 @@ export class HudManager {
   private readonly btnToggleMute = getEl<HTMLButtonElement>('btn-toggle-mute');
   private readonly btnToggleMusicMute = getEl<HTMLButtonElement>('btn-toggle-music-mute');
   private readonly btnToggleFx = getEl<HTMLButtonElement>('btn-toggle-fx');
+  private readonly pauseLightingSection = getEl<HTMLElement>('pause-lighting-section');
+  private readonly pauseTeleportSection = getEl<HTMLElement>('pause-teleport-section');
+  private readonly lightingButtons: HTMLButtonElement[];
   private readonly pauseSpawnInterior = getEl<HTMLButtonElement>('pause-spawn-interior');
   private readonly pauseSpawnTerrace = getEl<HTMLButtonElement>('pause-spawn-terrace');
   private readonly btnResume = getEl<HTMLButtonElement>('btn-resume');
@@ -110,14 +123,29 @@ export class HudManager {
   private readonly fatalMessage = getEl<HTMLElement>('fatal-message');
   private readonly btnFatalReload = getEl<HTMLButtonElement>('btn-fatal-reload');
 
+  private activeMode: GameModeId = 'visit';
   private selectedMode: GameModeId = 'visit';
   private selectedSpawn: SpawnPreference = 'interior';
   private ready = false;
   private toastTimer: number | null = null;
+  private lightingToastTimer: number | null = null;
   private flashTimer: number | null = null;
   private hitmarkerTimer: number | null = null;
 
   constructor(callbacks: HudCallbacks) {
+    this.lightingButtons = Array.from(
+      this.pauseLightingSection.querySelectorAll<HTMLButtonElement>('button[data-lighting-preset]')
+    );
+    for (const btn of this.lightingButtons) {
+      btn.addEventListener('click', () => {
+        const raw = btn.dataset.lightingPreset;
+        if (isValidLightingPreset(raw)) {
+          this.setLightingPreset(raw);
+          callbacks.onLightingPresetChange(raw);
+        }
+      });
+    }
+
     this.modeVisitBtn.addEventListener('click', () => this.setSelectedMode('visit'));
     this.modeZombieBtn.addEventListener('click', () => this.setSelectedMode('zombie'));
     this.spawnInteriorBtn.addEventListener('click', () => this.setSelectedSpawn('interior'));
@@ -239,6 +267,45 @@ export class HudManager {
 
   public setAdvancedEffectsState(enabled: boolean): void {
     this.btnToggleFx.textContent = enabled ? 'Activés' : 'Désactivés';
+  }
+
+  public setLightingPreset(preset: LightingPresetId): void {
+    for (const btn of this.lightingButtons) {
+      const isActive = btn.dataset.lightingPreset === preset;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+  }
+
+  private hideLightingToast(): void {
+    if (this.lightingToastTimer !== null) {
+      window.clearTimeout(this.lightingToastTimer);
+      this.lightingToastTimer = null;
+    }
+    this.lightingToast.classList.remove('visible');
+    this.lightingToast.setAttribute('aria-hidden', 'true');
+  }
+
+  public showLightingToast(preset: LightingPresetId): void {
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toast.classList.add('hidden');
+
+    if (this.lightingToastTimer !== null) {
+      window.clearTimeout(this.lightingToastTimer);
+    }
+    this.lightingToastSwatch.className = `lighting-swatch lighting-swatch-${preset}`;
+    this.lightingToastLabel.textContent = LIGHTING_PRESETS[preset].label;
+    this.lightingToast.setAttribute('aria-hidden', 'false');
+    this.lightingToast.classList.add('visible');
+
+    this.lightingToastTimer = window.setTimeout(() => {
+      this.lightingToast.classList.remove('visible');
+      this.lightingToast.setAttribute('aria-hidden', 'true');
+      this.lightingToastTimer = null;
+    }, 1500);
   }
 
   public setDoorPrompt(text: string | null): void {
@@ -385,6 +452,8 @@ export class HudManager {
   }
 
   public showWelcome(): void {
+    this.activeMode = 'visit';
+    this.hideLightingToast();
     this.welcomeOverlay.classList.remove('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
@@ -396,6 +465,7 @@ export class HudManager {
     this.hintAttack.classList.add('hidden');
     this.hintWeapons.classList.add('hidden');
     this.hintFlashlight.classList.add('hidden');
+    this.hintLighting.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
@@ -403,6 +473,7 @@ export class HudManager {
   }
 
   public showPlaying(mode: GameModeId): void {
+    this.activeMode = mode;
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
@@ -416,9 +487,14 @@ export class HudManager {
     this.hintAttack.classList.toggle('hidden', !isZombie);
     this.hintWeapons.classList.toggle('hidden', !isZombie);
     this.hintFlashlight.classList.toggle('hidden', !isZombie);
+    this.hintLighting.classList.toggle('hidden', isZombie);
   }
 
-  public showPause(): void {
+  public showPause(mode: GameModeId = this.activeMode): void {
+    this.activeMode = mode;
+    this.hideLightingToast();
+    this.pauseLightingSection.classList.toggle('hidden', mode !== 'visit');
+    this.pauseTeleportSection.classList.toggle('hidden', mode !== 'visit');
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.remove('hidden');
     this.defeatOverlay.classList.add('hidden');
@@ -431,6 +507,7 @@ export class HudManager {
   }
 
   public showDefeat(snapshot: ZombieHudSnapshot): void {
+    this.hideLightingToast();
     this.defeatPlayerLabel.textContent = snapshot.playerName;
     this.defeatTimeValue.textContent = formatChrono(snapshot.elapsedSec);
     this.defeatZombiesValue.textContent = `${snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
@@ -454,6 +531,7 @@ export class HudManager {
     isNewRecord: boolean,
     highlightId?: string
   ): void {
+    this.hideLightingToast();
     this.victoryPlayerLabel.textContent = snapshot.playerName;
     this.victoryTimeValue.textContent = formatChrono(snapshot.elapsedSec);
     this.victoryZombiesValue.textContent = `${snapshot.zombiesTotal - snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
@@ -474,6 +552,7 @@ export class HudManager {
   }
 
   public showToast(message: string): void {
+    this.hideLightingToast();
     this.toast.textContent = message;
     this.toast.classList.remove('hidden');
     if (this.toastTimer !== null) {

@@ -26,7 +26,20 @@ export interface FpsControllerCallbacks {
   onWeaponSlot?: (slot: number) => void;
   onWeaponCycle?: (delta: number) => void;
   onFlashlightToggle?: () => void;
+  onLightingCycle?: () => void;
   onFootstep?: (sprinting: boolean) => void;
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
+  );
 }
 
 export class FpsController {
@@ -62,6 +75,15 @@ export class FpsController {
     }
     if (ev.code === 'KeyF' && this.active && this.pointerLocked && !ev.repeat) {
       this.callbacks.onFlashlightToggle?.();
+    }
+    if (
+      ev.code === 'KeyL' &&
+      this.active &&
+      this.pointerLocked &&
+      !ev.repeat &&
+      !isEditableEventTarget(ev.target)
+    ) {
+      this.callbacks.onLightingCycle?.();
     }
     if (this.active && this.pointerLocked && !ev.repeat) {
       if (ev.code === 'Digit1') this.callbacks.onWeaponSlot?.(1);

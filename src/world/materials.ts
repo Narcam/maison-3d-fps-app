@@ -899,6 +899,30 @@ export const MAT = {
 export type MaterialMap = typeof MAT;
 export type MaterialKey = keyof MaterialMap;
 
+export const BASE_EMISSIVE_LED_GLOW = 1.5;
+export const BASE_EMISSIVE_WARM_BULB = 1.15;
+export const BASE_EMISSIVE_LED_DIFFUSER = 0.55;
+
+/**
+ * Modulates shared emissive materials according to the active nightLightsFactor (0..1).
+ * Stays balanced with UnrealBloomPass (threshold 0.86) without excessive haloing.
+ */
+export function setEmissiveNightFactor(factor: number): void {
+  const t = Math.min(1, Math.max(0, factor));
+  MAT.warmBulb.emissiveIntensity = 0.65 + (1.55 - 0.65) * t;
+  MAT.ledGlow.emissiveIntensity = 0.75 + (1.75 - 0.75) * t;
+  MAT.ledDiffuser.emissiveIntensity = 0.35 + (1.05 - 0.35) * t;
+}
+
+/**
+ * Restores shared emissive materials to their exact base values (Zombie mode / dispose).
+ */
+export function resetEmissiveMaterials(): void {
+  MAT.ledGlow.emissiveIntensity = BASE_EMISSIVE_LED_GLOW;
+  MAT.warmBulb.emissiveIntensity = BASE_EMISSIVE_WARM_BULB;
+  MAT.ledDiffuser.emissiveIntensity = BASE_EMISSIVE_LED_DIFFUSER;
+}
+
 /**
  * Animates subtle procedural pool water ripples in the render loop.
  */

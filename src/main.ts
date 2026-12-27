@@ -16,11 +16,18 @@ import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
 import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
+import {
+  DEFAULT_LIGHTING_PRESET,
+  getNextLightingPreset,
+  isValidLightingPreset,
+  type LightingPresetId,
+} from './world/lightingPresets.ts';
 
 ensureZodJitless();
 
 const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
 const STORAGE_ADVANCED_FX_KEY = 'maison3d_advanced_fx';
+const STORAGE_VISIT_LIGHTING_KEY = 'maison3d_visit_lighting';
 
 type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated' | 'victory';
 
@@ -61,6 +68,23 @@ function saveAdvancedFxEnabled(enabled: boolean): void {
   }
 }
 
+function loadVisitLightingPreset(): LightingPresetId {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_VISIT_LIGHTING_KEY);
+    return isValidLightingPreset(raw) ? raw : DEFAULT_LIGHTING_PRESET;
+  } catch {
+    return DEFAULT_LIGHTING_PRESET;
+  }
+}
+
+function saveVisitLightingPreset(preset: LightingPresetId): void {
+  try {
+    window.localStorage.setItem(STORAGE_VISIT_LIGHTING_KEY, preset);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const container = document.getElementById('canvas-container');
   if (!container) {
@@ -75,9 +99,20 @@ async function bootstrap(): Promise<void> {
   gameConfig.highScores = resolveHighScores(gameConfig.highScores, scoresFromServer);
   let playerName = loadSavedPlayerName();
   let advancedFxEnabled = loadAdvancedFxEnabled();
+  let visitLightingPreset = loadVisitLightingPreset();
   const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
   let saveTimeout: number | null = null;
+
+  const applyVisitLightingPreset = (preset: LightingPresetId, showToastFeedback: boolean): void => {
+    visitLightingPreset = preset;
+    saveVisitLightingPreset(preset);
+    engine?.setVisitLightingPreset(preset);
+    hud.setLightingPreset(preset);
+    if (showToastFeedback) {
+      hud.showLightingToast(preset);
+    }
+  };
 
   const scheduleConfigSave = (): void => {
     if (saveTimeout !== null) {
@@ -118,7 +153,7 @@ async function bootstrap(): Promise<void> {
       engine.resumeSession();
     },
     onTeleportSpawn: (spawn: SpawnPreference) => {
-      if (!engine) return;
+      if (!engine || activeMode !== 'visit') return;
       const pt = engine.teleportToSpawn(spawn);
       gameConfig.settings.defaultSpawn = spawn;
       scheduleConfigSave();
@@ -157,6 +192,9 @@ async function bootstrap(): Promise<void> {
       saveAdvancedFxEnabled(advancedFxEnabled);
       engine?.setAdvancedEffectsEnabled(advancedFxEnabled);
       hud.setAdvancedEffectsState(advancedFxEnabled);
+    },
+    onLightingPresetChange: (preset: LightingPresetId) => {
+      applyVisitLightingPreset(preset, false);
     },
     onBackHome: () => {
       if (!engine) return;
@@ -204,6 +242,7 @@ async function bootstrap(): Promise<void> {
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
   hud.setAdvancedEffectsState(advancedFxEnabled);
+  hud.setLightingPreset(visitLightingPreset);
   hud.setWelcomeScores(gameConfig.highScores);
 
   try {
@@ -221,7 +260,7 @@ async function bootstrap(): Promise<void> {
           if (phase === 'playing' && !locked) {
             phase = 'paused';
             engine?.setSessionPaused(true);
-            hud.showPause();
+            hud.showPause(activeMode);
           }
         },
         onDoorTargetChange: (target) => {
@@ -238,6 +277,10 @@ async function bootstrap(): Promise<void> {
         },
         onPickupToast: (message) => {
           hud.showToast(message);
+        },
+        onLightingCycle: () => {
+          if (phase !== 'playing' || activeMode !== 'visit') return;
+          applyVisitLightingPreset(getNextLightingPreset(visitLightingPreset), true);
         },
         onZombieDefeat: (snapshot) => {
           phase = 'defeated';
@@ -271,6 +314,7 @@ async function bootstrap(): Promise<void> {
     engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);
     engine.setAdvancedEffectsEnabled(advancedFxEnabled);
+    engine.setVisitLightingPreset(visitLightingPreset);
     engine.teleportToSpawn(gameConfig.settings.defaultSpawn);
     engine.startLoop();
     hud.setReady(true);

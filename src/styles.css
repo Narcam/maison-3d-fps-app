@@ -73,7 +73,9 @@ body {
 }
 
 .pause-card {
-  max-width: 420px;
+  max-width: 448px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -335,6 +337,90 @@ h2 {
   gap: 8px;
 }
 
+.lighting-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lighting-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 5px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.lighting-btn:hover {
+  background: #f8fafc;
+}
+
+.lighting-btn.active {
+  padding: 5px 4px;
+  border: 2px solid #0f172a;
+  background: #f8fafc;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.lighting-btn-label {
+  white-space: nowrap;
+}
+
+.lighting-swatch {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.lighting-swatch-dawn {
+  background: linear-gradient(180deg, #93c5fd 0%, #fdba74 100%);
+}
+
+.lighting-swatch-sunny {
+  background: linear-gradient(180deg, #2563eb 0%, #bae6fd 100%);
+}
+
+.lighting-swatch-cloudy {
+  background: linear-gradient(180deg, #94a3b8 0%, #e2e8f0 100%);
+}
+
+.lighting-swatch-dusk {
+  background: linear-gradient(180deg, #312e81 0%, #f97316 100%);
+}
+
+.lighting-swatch-starry_night {
+  background: linear-gradient(180deg, #020617 0%, #1e3a8a 100%);
+}
+
+.lighting-swatch-starry_night::after {
+  content: '';
+  position: absolute;
+  top: 28%;
+  right: 24%;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  box-shadow:
+    -14px 1px 0 -0.8px rgba(248, 250, 252, 0.9),
+    -8px 6px 0 -1px rgba(226, 232, 240, 0.75),
+    -26px 4px 0 -1px rgba(248, 250, 252, 0.7);
+}
+
 .pause-actions {
   display: flex;
   flex-direction: column;
@@ -525,6 +611,52 @@ input[type='range'] {
   font-size: 0.84rem;
   font-weight: 600;
   pointer-events: none;
+}
+
+.lighting-toast {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  z-index: 41;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+}
+
+.lighting-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.lighting-toast .lighting-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.lighting-toast .lighting-swatch-starry_night::after {
+  top: 26%;
+  right: 24%;
+  width: 3.5px;
+  height: 3.5px;
+  box-shadow:
+    -6px 5px 0 -0.9px rgba(248, 250, 252, 0.85),
+    -4px 1px 0 -1px rgba(226, 232, 240, 0.7);
 }
 
 .zombie-hud {
