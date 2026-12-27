@@ -48,6 +48,9 @@ export interface HudCallbacks {
   onTouchExport?: () => void;
   onTouchFullscreenToggle?: () => void;
   onTouchDoorInteract?: () => void;
+  onTouchFireStart?: () => void;
+  onTouchFireEnd?: () => void;
+  onTouchWeaponSlot?: (slot: number) => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -206,6 +209,14 @@ export class HudManager {
   private readonly btnTouchFullscreen = getEl<HTMLButtonElement>('btn-touch-fullscreen');
   private readonly btnTouchFullscreenLabel = getEl<HTMLElement>('btn-touch-fullscreen-label');
   private readonly btnTouchDoor = getEl<HTMLButtonElement>('btn-touch-door');
+  private readonly touchWeaponBar = getEl<HTMLElement>('touch-weapon-bar');
+  private readonly touchWeaponButtons: Record<WeaponId, HTMLButtonElement> = {
+    knife: getEl<HTMLButtonElement>('touch-weapon-knife'),
+    pistol: getEl<HTMLButtonElement>('touch-weapon-pistol'),
+    shotgun: getEl<HTMLButtonElement>('touch-weapon-shotgun'),
+    chainsaw: getEl<HTMLButtonElement>('touch-weapon-chainsaw'),
+  };
+  private readonly btnTouchFire = getEl<HTMLButtonElement>('btn-touch-fire');
   private readonly welcomeControlsNote = getEl<HTMLElement>('welcome-controls-note');
   private readonly sensitivityLabel = getEl<HTMLElement>('sensitivity-label');
   private readonly choiceGrid: HTMLElement | null;
@@ -226,6 +237,8 @@ export class HudManager {
   private flashTimer: number | null = null;
   private hitmarkerTimer: number | null = null;
   private copyFeedbackTimer: number | null = null;
+  private activeFirePointerId: number | null = null;
+  private onTouchFireEndCb: (() => void) | undefined;
 
   constructor(callbacks: HudCallbacks) {
     this.choiceGrid = this.welcomeOverlay.querySelector<HTMLElement>('.choice-grid');
@@ -298,6 +311,53 @@ export class HudManager {
     this.btnTouchExport.addEventListener('click', () => callbacks.onTouchExport?.());
     this.btnTouchFullscreen.addEventListener('click', () => callbacks.onTouchFullscreenToggle?.());
     this.btnTouchDoor.addEventListener('click', () => callbacks.onTouchDoorInteract?.());
+    this.onTouchFireEndCb = callbacks.onTouchFireEnd;
+
+    const releaseFirePointer = (ev?: PointerEvent): void => {
+      if (ev && this.activeFirePointerId !== null && ev.pointerId !== this.activeFirePointerId) {
+        return;
+      }
+      if (this.activeFirePointerId === null) {
+        return;
+      }
+      this.activeFirePointerId = null;
+      this.btnTouchFire.classList.remove('is-firing');
+      callbacks.onTouchFireEnd?.();
+    };
+
+    this.btnTouchFire.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (this.activeFirePointerId !== null) return;
+      this.activeFirePointerId = ev.pointerId;
+      if (typeof this.btnTouchFire.setPointerCapture === 'function') {
+        try {
+          this.btnTouchFire.setPointerCapture(ev.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic pointers.
+        }
+      }
+      this.btnTouchFire.classList.add('is-firing');
+      callbacks.onTouchFireStart?.();
+    });
+    this.btnTouchFire.addEventListener('pointerup', releaseFirePointer);
+    this.btnTouchFire.addEventListener('pointercancel', releaseFirePointer);
+    this.btnTouchFire.addEventListener('lostpointercapture', releaseFirePointer);
+
+    const weaponIds: WeaponId[] = ['knife', 'pistol', 'shotgun', 'chainsaw'];
+    for (let idx = 0; idx < weaponIds.length; idx++) {
+      const slotNum = idx + 1;
+      const btn = this.touchWeaponButtons[weaponIds[idx]];
+      btn.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+      });
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (!btn.disabled) {
+          callbacks.onTouchWeaponSlot?.(slotNum);
+        }
+      });
+    }
     this.btnDefeatRetry.addEventListener('click', () => callbacks.onRetryZombie());
     this.btnDefeatHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnVictoryRetry.addEventListener('click', () => callbacks.onRetryZombie());
@@ -367,23 +427,24 @@ export class HudManager {
   public setTouchMobileMode(enabled: boolean): void {
     this.touchMobileMode = enabled;
     document.body.classList.toggle('touch-mobile', enabled);
-    this.modeZombieBtn.classList.toggle('hidden', enabled);
-    this.modeZombieBtn.disabled = enabled;
-    this.choiceGrid?.classList.toggle('choice-grid-single', enabled);
-    this.btnToggleScores.classList.toggle('hidden', enabled);
+    this.modeZombieBtn.classList.remove('hidden');
+    this.modeZombieBtn.disabled = false;
+    this.choiceGrid?.classList.remove('choice-grid-single');
+    this.btnToggleScores.classList.remove('hidden');
     if (enabled) {
-      this.welcomeScoresPanel.classList.add('hidden');
-      this.setSelectedMode('visit');
       this.welcomeControlsNote.innerHTML =
-        'Déplacement : <strong>Joystick gauche</strong> · Caméra : <strong>Glisser à droite</strong> · Portes : bouton <strong>Ouvrir / Fermer</strong>';
+        'Déplacement : <strong>Joystick gauche</strong> (sprint auto à fond) · Caméra : <strong>Glisser</strong> · Portes &amp; combat : boutons à droite';
       this.sensitivityLabel.textContent = 'Sensibilité tactile';
       const fsSupported = isFullscreenSupported();
       this.btnTouchFullscreen.classList.toggle('hidden', !fsSupported);
     } else {
+      document.body.classList.remove('touch-zombie-active');
       this.welcomeControlsNote.innerHTML =
         'Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> · Pause : <strong>Échap</strong>';
       this.sensitivityLabel.textContent = 'Sensibilité de la souris';
       this.touchControlsLayer.classList.add('hidden');
+      this.btnTouchFire.classList.add('hidden');
+      this.touchWeaponBar.classList.add('hidden');
     }
   }
 
@@ -398,10 +459,9 @@ export class HudManager {
   }
 
   public setSelectedMode(mode: GameModeId): void {
-    const effectiveMode: GameModeId = this.touchMobileMode && mode === 'zombie' ? 'visit' : mode;
-    this.selectedMode = effectiveMode;
-    this.modeVisitBtn.classList.toggle('active', effectiveMode === 'visit');
-    this.modeZombieBtn.classList.toggle('active', effectiveMode === 'zombie');
+    this.selectedMode = mode;
+    this.modeVisitBtn.classList.toggle('active', mode === 'visit');
+    this.modeZombieBtn.classList.toggle('active', mode === 'zombie');
     this.updateStartButtonLabel();
   }
 
@@ -559,6 +619,24 @@ export class HudManager {
       const active = weapons.active === id;
       slot.classList.toggle('locked', !unlocked);
       slot.classList.toggle('active', active);
+
+      const touchBtn = this.touchWeaponButtons[id];
+      touchBtn.classList.toggle('locked', !unlocked);
+      touchBtn.classList.toggle('active', active);
+      touchBtn.disabled = !unlocked;
+      touchBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    const isMelee = weapons.active === 'knife' || weapons.active === 'chainsaw';
+    this.btnTouchFire.textContent = isMelee ? 'Frapper' : 'Tirer';
+  }
+
+  private releaseTouchFire(): void {
+    if (this.activeFirePointerId !== null) {
+      this.activeFirePointerId = null;
+      this.btnTouchFire.classList.remove('is-firing');
+      this.onTouchFireEndCb?.();
+    } else {
+      this.btnTouchFire.classList.remove('is-firing');
     }
   }
 
@@ -738,6 +816,8 @@ export class HudManager {
 
   public showWelcome(): void {
     this.activeMode = 'visit';
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.hideLightingToast();
     this.welcomeOverlay.classList.remove('hidden');
     this.pauseOverlay.classList.add('hidden');
@@ -756,11 +836,16 @@ export class HudManager {
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
     this.touchControlsLayer.classList.add('hidden');
+    this.btnTouchFire.classList.add('hidden');
+    this.touchWeaponBar.classList.add('hidden');
     this.setDoorTarget(null);
   }
 
   public showPlaying(mode: GameModeId): void {
     this.activeMode = mode;
+    const isZombie = mode === 'zombie';
+    const isTouchZombie = this.touchMobileMode && isZombie;
+    document.body.classList.toggle('touch-zombie-active', isTouchZombie);
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.exportOverlay.classList.add('hidden');
@@ -770,9 +855,11 @@ export class HudManager {
     this.inGameHint.classList.toggle('hidden', this.touchMobileMode);
     this.touchControlsLayer.classList.toggle('hidden', !this.touchMobileMode);
     this.hudPlayerName.classList.toggle('hidden', this.touchMobileMode);
-    const isZombie = mode === 'zombie';
     this.zombieHud.classList.toggle('hidden', !isZombie);
-    this.weaponBar.classList.toggle('hidden', !isZombie);
+    this.weaponBar.classList.toggle('hidden', !isZombie || this.touchMobileMode);
+    this.btnTouchFire.classList.toggle('hidden', !isTouchZombie);
+    this.touchWeaponBar.classList.toggle('hidden', !isTouchZombie);
+    this.btnTouchLighting.classList.toggle('hidden', isZombie);
     this.hintAttack.classList.toggle('hidden', !isZombie);
     this.hintWeapons.classList.toggle('hidden', !isZombie);
     this.hintFlashlight.classList.toggle('hidden', !isZombie);
@@ -781,6 +868,8 @@ export class HudManager {
 
   public showPause(mode: GameModeId = this.activeMode): void {
     this.activeMode = mode;
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.hideLightingToast();
     this.pauseLightingSection.classList.toggle('hidden', mode !== 'visit');
     this.pauseTeleportSection.classList.toggle('hidden', mode !== 'visit');
@@ -793,6 +882,8 @@ export class HudManager {
     this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
     this.touchControlsLayer.classList.add('hidden');
+    this.btnTouchFire.classList.add('hidden');
+    this.touchWeaponBar.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.setDoorTarget(null);
   }
@@ -805,6 +896,8 @@ export class HudManager {
     styleId: string,
     promptText: string
   ): void {
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.hideLightingToast();
     this.resetCopyButtonFeedback();
 
@@ -885,6 +978,8 @@ export class HudManager {
   }
 
   public showDefeat(snapshot: ZombieHudSnapshot): void {
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.hideLightingToast();
     this.defeatPlayerLabel.textContent = snapshot.playerName;
     this.defeatTimeValue.textContent = formatChrono(snapshot.elapsedSec);
@@ -899,6 +994,8 @@ export class HudManager {
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
     this.touchControlsLayer.classList.add('hidden');
+    this.btnTouchFire.classList.add('hidden');
+    this.touchWeaponBar.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
@@ -911,6 +1008,8 @@ export class HudManager {
     isNewRecord: boolean,
     highlightId?: string
   ): void {
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.hideLightingToast();
     this.victoryPlayerLabel.textContent = snapshot.playerName;
     this.victoryTimeValue.textContent = formatChrono(snapshot.elapsedSec);
@@ -927,6 +1026,8 @@ export class HudManager {
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
     this.touchControlsLayer.classList.add('hidden');
+    this.btnTouchFire.classList.add('hidden');
+    this.touchWeaponBar.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
@@ -952,6 +1053,8 @@ export class HudManager {
   }
 
   public showFatalError(message: string): void {
+    this.releaseTouchFire();
+    document.body.classList.remove('touch-zombie-active');
     this.fatalMessage.textContent = message;
     this.fatalOverlay.classList.remove('hidden');
     this.welcomeOverlay.classList.add('hidden');
@@ -959,6 +1062,8 @@ export class HudManager {
     this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.touchControlsLayer.classList.add('hidden');
+    this.btnTouchFire.classList.add('hidden');
+    this.touchWeaponBar.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.setDoorTarget(null);

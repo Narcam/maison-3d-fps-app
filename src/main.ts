@@ -384,17 +384,16 @@ async function bootstrap(): Promise<void> {
 
   const startModeSession = (mode: GameModeId, spawn: SpawnPreference): void => {
     if (!engine) return;
-    const effectiveMode: GameModeId = touchMobileMode && mode === 'zombie' ? 'visit' : mode;
-    activeMode = effectiveMode;
+    activeMode = mode;
     phase = 'playing';
     soundEngine.unlock();
     gameConfig.settings.defaultSpawn = spawn;
     scheduleConfigSave();
-    const pt = engine.startSession(effectiveMode, spawn);
+    const pt = engine.startSession(mode, spawn);
     touchControls?.setEnabled(true);
-    hud.showPlaying(effectiveMode);
+    hud.showPlaying(mode);
     hud.showToast(
-      effectiveMode === 'zombie'
+      mode === 'zombie'
         ? `Bonne chance ${playerName} — 10 zombies rôdent !`
         : `Bienvenue ${playerName} — ${pt.label}`
     );
@@ -438,7 +437,6 @@ async function bootstrap(): Promise<void> {
   const hud = new HudManager({
     onStart: startModeSession,
     onRetryZombie: () => {
-      if (touchMobileMode) return;
       startModeSession('zombie', gameConfig.settings.defaultSpawn);
     },
     onResume: () => {
@@ -581,6 +579,17 @@ async function bootstrap(): Promise<void> {
     onTouchDoorInteract: () => {
       if (phase !== 'playing') return;
       engine?.interactWithTargetedDoor();
+    },
+    onTouchFireStart: () => {
+      if (phase !== 'playing') return;
+      engine?.triggerPrimaryAction();
+    },
+    onTouchFireEnd: () => {
+      engine?.triggerPrimaryRelease();
+    },
+    onTouchWeaponSlot: (slot: number) => {
+      if (phase !== 'playing') return;
+      engine?.selectWeaponSlot(slot);
     },
     onBackHome: () => {
       if (!engine) return;

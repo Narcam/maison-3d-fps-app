@@ -14,10 +14,11 @@ export class ModeManager {
     this.touchMobileMode = enabled;
   }
 
+  public isTouchMobileMode(): boolean {
+    return this.touchMobileMode;
+  }
+
   public isModeAllowed(id: GameModeId): boolean {
-    if (this.touchMobileMode && id === 'zombie') {
-      return false;
-    }
     const mode = this.modes.get(id);
     return Boolean(mode && mode.available);
   }
