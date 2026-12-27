@@ -218,8 +218,34 @@
       </div>
 
       <div id="welcome-scores-panel" class="scores-panel hidden" aria-live="polite">
-        <h3 class="scores-title">Tableau des meilleurs scores (Mode Zombie)</h3>
-        <div id="welcome-scores-list" class="scores-table-wrap"></div>
+        <div class="scores-panel-header">
+          <h3 class="scores-title">Tableau des meilleurs scores (Mode Zombie)</h3>
+          <div class="scores-tabs" role="tablist" aria-label="Plateforme des meilleurs scores">
+            <button
+              id="welcome-scores-tab-desktop"
+              type="button"
+              role="tab"
+              class="scores-tab active"
+              aria-selected="true"
+              aria-controls="welcome-scores-list"
+              data-score-platform="desktop"
+            >
+              🖥️ Desktop
+            </button>
+            <button
+              id="welcome-scores-tab-mobile"
+              type="button"
+              role="tab"
+              class="scores-tab"
+              aria-selected="false"
+              aria-controls="welcome-scores-list"
+              data-score-platform="mobile"
+            >
+              📱 Mobile
+            </button>
+          </div>
+        </div>
+        <div id="welcome-scores-list" class="scores-table-wrap" role="tabpanel"></div>
       </div>
 
       <p id="welcome-controls-note" class="controls-note">
@@ -419,8 +445,34 @@
         </div>
       </div>
       <div class="scores-panel">
-        <h3 class="scores-title">Meilleurs scores</h3>
-        <div id="victory-scores-list" class="scores-table-wrap"></div>
+        <div class="scores-panel-header">
+          <h3 class="scores-title">Meilleurs scores</h3>
+          <div class="scores-tabs" role="tablist" aria-label="Plateforme des meilleurs scores">
+            <button
+              id="victory-scores-tab-desktop"
+              type="button"
+              role="tab"
+              class="scores-tab active"
+              aria-selected="true"
+              aria-controls="victory-scores-list"
+              data-score-platform="desktop"
+            >
+              🖥️ Desktop
+            </button>
+            <button
+              id="victory-scores-tab-mobile"
+              type="button"
+              role="tab"
+              class="scores-tab"
+              aria-selected="false"
+              aria-controls="victory-scores-list"
+              data-score-platform="mobile"
+            >
+              📱 Mobile
+            </button>
+          </div>
+        </div>
+        <div id="victory-scores-list" class="scores-table-wrap" role="tabpanel"></div>
       </div>
       <div class="pause-actions">
         <button id="btn-victory-retry" type="button" class="btn btn-primary btn-lg">Rejouer</button>

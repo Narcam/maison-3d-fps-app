@@ -6,6 +6,10 @@
 export const DEFAULT_JOYSTICK_DEADZONE = 0.12;
 export const DEFAULT_JOYSTICK_MAX_RADIUS_PX = 52;
 export const TOUCH_AUTO_SPRINT_THRESHOLD = 0.85;
+export const TOUCH_TAP_MAX_DURATION_MS = 220;
+export const TOUCH_TAP_MAX_MOVE_PX = 18;
+export const TOUCH_DOUBLE_TAP_WINDOW_MS = 300;
+export const TOUCH_DOUBLE_TAP_MAX_DIST_PX = 48;
 
 export function shouldTouchAutoSprint(
   magnitude: number,
@@ -82,6 +86,7 @@ export interface TouchControlStateOptions {
   deadzone?: number;
   onMoveChange?: (vector: JoystickVector) => void;
   onLookDelta?: (deltaX: number, deltaY: number) => void;
+  onJump?: () => void;
 }
 
 export class TouchControlState {
@@ -89,6 +94,7 @@ export class TouchControlState {
   private readonly deadzone: number;
   private readonly onMoveChange?: (vector: JoystickVector) => void;
   private readonly onLookDelta?: (deltaX: number, deltaY: number) => void;
+  private readonly onJump?: () => void;
 
   private movePointerId: number | null = null;
   private moveOriginX = 0;
@@ -98,12 +104,20 @@ export class TouchControlState {
   private lookPointerId: number | null = null;
   private lookLastX = 0;
   private lookLastY = 0;
+  private lookDownX = 0;
+  private lookDownY = 0;
+  private lookDownTimeMs = 0;
+  private lookMaxMovePx = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
+  private lastTapTimeMs: number | null = null;
 
   constructor(options: TouchControlStateOptions = {}) {
     this.maxRadiusPx = options.maxRadiusPx ?? DEFAULT_JOYSTICK_MAX_RADIUS_PX;
     this.deadzone = options.deadzone ?? DEFAULT_JOYSTICK_DEADZONE;
     this.onMoveChange = options.onMoveChange;
     this.onLookDelta = options.onLookDelta;
+    this.onJump = options.onJump;
   }
 
   public handleMovePointerDown(
@@ -153,13 +167,22 @@ export class TouchControlState {
     return true;
   }
 
-  public handleLookPointerDown(pointerId: number, clientX: number, clientY: number): boolean {
+  public handleLookPointerDown(
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+    nowMs: number = performance.now()
+  ): boolean {
     if (this.lookPointerId !== null || pointerId === this.movePointerId) {
       return false;
     }
     this.lookPointerId = pointerId;
     this.lookLastX = clientX;
     this.lookLastY = clientY;
+    this.lookDownX = clientX;
+    this.lookDownY = clientY;
+    this.lookDownTimeMs = nowMs;
+    this.lookMaxMovePx = 0;
     return true;
   }
 
@@ -171,23 +194,64 @@ export class TouchControlState {
     const deltaY = clientY - this.lookLastY;
     this.lookLastX = clientX;
     this.lookLastY = clientY;
+    const moveFromDown = Math.hypot(clientX - this.lookDownX, clientY - this.lookDownY);
+    if (moveFromDown > this.lookMaxMovePx) {
+      this.lookMaxMovePx = moveFromDown;
+    }
     if (deltaX !== 0 || deltaY !== 0) {
       this.onLookDelta?.(deltaX, deltaY);
     }
     return true;
   }
 
-  public handleLookPointerUpOrCancel(pointerId: number): boolean {
+  public handleLookPointerUpOrCancel(
+    pointerId: number,
+    cancelled = false,
+    nowMs: number = performance.now()
+  ): boolean {
     if (this.lookPointerId !== pointerId) {
       return false;
     }
     this.lookPointerId = null;
+
+    const durationMs = nowMs - this.lookDownTimeMs;
+    const isTap =
+      !cancelled &&
+      durationMs >= 0 &&
+      durationMs <= TOUCH_TAP_MAX_DURATION_MS &&
+      this.lookMaxMovePx <= TOUCH_TAP_MAX_MOVE_PX;
+
+    if (isTap) {
+      if (this.lastTapTimeMs !== null) {
+        const sinceLastMs = nowMs - this.lastTapTimeMs;
+        const distFromLastPx = Math.hypot(
+          this.lookLastX - this.lastTapX,
+          this.lookLastY - this.lastTapY
+        );
+        if (
+          sinceLastMs >= 0 &&
+          sinceLastMs <= TOUCH_DOUBLE_TAP_WINDOW_MS &&
+          distFromLastPx <= TOUCH_DOUBLE_TAP_MAX_DIST_PX
+        ) {
+          this.lastTapTimeMs = null;
+          this.onJump?.();
+          return true;
+        }
+      }
+      this.lastTapX = this.lookLastX;
+      this.lastTapY = this.lookLastY;
+      this.lastTapTimeMs = nowMs;
+    } else {
+      this.lastTapTimeMs = null;
+    }
     return true;
   }
 
   public reset(): void {
     this.movePointerId = null;
     this.lookPointerId = null;
+    this.lookMaxMovePx = 0;
+    this.lastTapTimeMs = null;
     this.moveVector = { ...ZERO_JOYSTICK };
     this.onMoveChange?.(this.moveVector);
   }
@@ -213,6 +277,7 @@ export interface TouchControlsOptions {
   deadzone?: number;
   onMoveChange: (vector: JoystickVector) => void;
   onLookDelta: (deltaX: number, deltaY: number) => void;
+  onJump?: () => void;
 }
 
 function safeSetPointerCapture(el: HTMLElement, pointerId: number): void {
@@ -268,7 +333,7 @@ export class TouchControls {
   private readonly handleLookDown = (ev: PointerEvent): void => {
     if (!this.enabled) return;
     ev.preventDefault();
-    if (this.state.handleLookPointerDown(ev.pointerId, ev.clientX, ev.clientY)) {
+    if (this.state.handleLookPointerDown(ev.pointerId, ev.clientX, ev.clientY, performance.now())) {
       safeSetPointerCapture(this.lookZone, ev.pointerId);
     }
   };
@@ -280,8 +345,14 @@ export class TouchControls {
     }
   };
 
-  private readonly handleLookEnd = (ev: PointerEvent): void => {
-    if (this.state.handleLookPointerUpOrCancel(ev.pointerId)) {
+  private readonly handleLookUp = (ev: PointerEvent): void => {
+    if (this.state.handleLookPointerUpOrCancel(ev.pointerId, false, performance.now())) {
+      ev.preventDefault();
+    }
+  };
+
+  private readonly handleLookCancel = (ev: PointerEvent): void => {
+    if (this.state.handleLookPointerUpOrCancel(ev.pointerId, true, performance.now())) {
       ev.preventDefault();
     }
   };
@@ -310,6 +381,7 @@ export class TouchControls {
         options.onMoveChange(vector);
       },
       onLookDelta: options.onLookDelta,
+      onJump: options.onJump,
     });
 
     this.joystickBase.addEventListener('pointerdown', this.handleMoveDown);
@@ -320,9 +392,9 @@ export class TouchControls {
 
     this.lookZone.addEventListener('pointerdown', this.handleLookDown);
     this.lookZone.addEventListener('pointermove', this.handleLookMove);
-    this.lookZone.addEventListener('pointerup', this.handleLookEnd);
-    this.lookZone.addEventListener('pointercancel', this.handleLookEnd);
-    this.lookZone.addEventListener('lostpointercapture', this.handleLookEnd);
+    this.lookZone.addEventListener('pointerup', this.handleLookUp);
+    this.lookZone.addEventListener('pointercancel', this.handleLookCancel);
+    this.lookZone.addEventListener('lostpointercapture', this.handleLookCancel);
 
     window.addEventListener('blur', this.handleResetAll);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -344,9 +416,9 @@ export class TouchControls {
 
     this.lookZone.removeEventListener('pointerdown', this.handleLookDown);
     this.lookZone.removeEventListener('pointermove', this.handleLookMove);
-    this.lookZone.removeEventListener('pointerup', this.handleLookEnd);
-    this.lookZone.removeEventListener('pointercancel', this.handleLookEnd);
-    this.lookZone.removeEventListener('lostpointercapture', this.handleLookEnd);
+    this.lookZone.removeEventListener('pointerup', this.handleLookUp);
+    this.lookZone.removeEventListener('pointercancel', this.handleLookCancel);
+    this.lookZone.removeEventListener('lostpointercapture', this.handleLookCancel);
 
     window.removeEventListener('blur', this.handleResetAll);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);

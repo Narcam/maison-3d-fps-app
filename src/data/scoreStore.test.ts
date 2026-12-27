@@ -3,18 +3,27 @@
 // =========================================================================
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  HighScoreEntrySchema,
   createDefaultGameConfig,
   type HighScoreEntry,
+  type ScorePlatform,
 } from '../contracts/gameConfigSchema.ts';
 import {
+  filterHighScoresByPlatform,
   mergeHighScores,
   persistHighScore,
+  recordHighScore,
   resolveHighScores,
 } from './scoreStore.ts';
 
 const STORAGE_KEY = 'maison3d_zombie_highscores_v1';
 
-function makeScore(id: string, playerName: string, durationSec: number): HighScoreEntry {
+function makeScore(
+  id: string,
+  playerName: string,
+  durationSec: number,
+  platform: ScorePlatform = 'desktop'
+): HighScoreEntry {
   return {
     id,
     playerName,
@@ -23,6 +32,7 @@ function makeScore(id: string, playerName: string, durationSec: number): HighSco
     zombiesEliminated: 10,
     hpRemaining: 80,
     achievedAt: '2026-12-26T18:00:00.000Z',
+    platform,
   };
 }
 
@@ -131,5 +141,55 @@ describe('scoreStore server authority and fallback', () => {
     expect(res.scores[0]?.playerName).toBe('Nouveau');
     expect(config.highScores.map((s) => s.playerName)).toEqual(['Nouveau']);
     expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]')).toHaveLength(1);
+  });
+
+  it('saves and filters scores separately by platform (desktop vs mobile)', () => {
+    const desktopSeed = makeScore('d_1', 'PC_Fast', 40, 'desktop');
+    const mobileSeed = makeScore('m_1', 'Mob_Prev', 90, 'mobile');
+
+    const addedMobile = recordHighScore([desktopSeed, mobileSeed], {
+      playerName: 'Mob_Best',
+      timeMs: 65_000,
+      dateIso: '2026-12-27T10:00:00.000Z',
+      hpRemaining: 85,
+      zombiesEliminated: 10,
+      platform: 'mobile',
+    });
+
+    expect(addedMobile.entry.platform).toBe('mobile');
+    // Best on mobile even though desktop has a faster 40s score
+    expect(addedMobile.rank).toBe(1);
+    expect(addedMobile.isNewRecord).toBe(true);
+
+    const desktopBoard = filterHighScoresByPlatform(addedMobile.scores, 'desktop');
+    const mobileBoard = filterHighScoresByPlatform(addedMobile.scores, 'mobile');
+
+    expect(desktopBoard.map((s) => s.playerName)).toEqual(['PC_Fast']);
+    expect(mobileBoard.map((s) => s.playerName)).toEqual(['Mob_Best', 'Mob_Prev']);
+  });
+
+  it('defaults legacy scores without platform (and optional id) to desktop deterministically', () => {
+    const legacyRaw = {
+      playerName: 'AncienJoueur',
+      mode: 'zombie',
+      durationSec: 52.345,
+      zombiesEliminated: 10,
+      hpRemaining: 60,
+      achievedAt: '2026-12-20T14:30:00.000Z',
+    };
+
+    const parsed1 = HighScoreEntrySchema.parse(legacyRaw);
+    const parsed2 = HighScoreEntrySchema.parse(legacyRaw);
+    expect(parsed1.platform).toBe('desktop');
+    expect(parsed1.id).toBeTruthy();
+    expect(parsed1.id).toBe(parsed2.id);
+
+    storage.setItem(STORAGE_KEY, JSON.stringify([legacyRaw]));
+    const resolved = resolveHighScores([], false);
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.platform).toBe('desktop');
+    expect(resolved[0]?.playerName).toBe('AncienJoueur');
+    expect(filterHighScoresByPlatform(resolved, 'desktop')).toHaveLength(1);
+    expect(filterHighScoresByPlatform(resolved, 'mobile')).toHaveLength(0);
   });
 });

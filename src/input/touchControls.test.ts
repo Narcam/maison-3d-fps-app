@@ -14,6 +14,9 @@ import {
   DEFAULT_JOYSTICK_DEADZONE,
   DEFAULT_JOYSTICK_MAX_RADIUS_PX,
   TOUCH_AUTO_SPRINT_THRESHOLD,
+  TOUCH_DOUBLE_TAP_WINDOW_MS,
+  TOUCH_TAP_MAX_DURATION_MS,
+  TOUCH_TAP_MAX_MOVE_PX,
   TouchControlState,
   computeJoystickVector,
   shouldTouchAutoSprint,
@@ -188,6 +191,80 @@ describe('computeJoystickVector & TouchControlState', () => {
       [30, -15],
       [10, 5],
     ]);
+  });
+
+  it('triggers onJump once on a valid double-tap in the look zone', () => {
+    const onJump = vi.fn();
+    const state = new TouchControlState({ onJump });
+
+    // First quick tap
+    state.handleLookPointerDown(10, 500, 300, 1000);
+    state.handleLookPointerMove(10, 506, 304); // ~7.2px <= 18px
+    state.handleLookPointerUpOrCancel(10, false, 1100); // 100ms <= 220ms
+    expect(onJump).not.toHaveBeenCalled();
+
+    // Second quick tap within 300ms and 48px
+    state.handleLookPointerDown(11, 515, 310, 1280);
+    state.handleLookPointerMove(11, 518, 312);
+    state.handleLookPointerUpOrCancel(11, false, 1360); // 260ms since first tap up
+    expect(onJump).toHaveBeenCalledTimes(1);
+
+    // Immediate third tap must not trigger a second jump without another pair
+    state.handleLookPointerDown(12, 518, 312, 1420);
+    state.handleLookPointerUpOrCancel(12, false, 1480);
+    expect(onJump).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not trigger onJump when camera drag exceeds TOUCH_TAP_MAX_MOVE_PX', () => {
+    const onJump = vi.fn();
+    const state = new TouchControlState({ onJump });
+
+    // First tap is actually a camera drag (> 18px)
+    state.handleLookPointerDown(10, 400, 300, 1000);
+    state.handleLookPointerMove(10, 400 + TOUCH_TAP_MAX_MOVE_PX + 1, 300);
+    state.handleLookPointerUpOrCancel(10, false, 1100);
+
+    // Followed by a valid quick tap -> still must not jump
+    state.handleLookPointerDown(11, 418, 300, 1200);
+    state.handleLookPointerUpOrCancel(11, false, 1280);
+    expect(onJump).not.toHaveBeenCalled();
+
+    // Valid tap followed by a drag -> must not jump
+    state.handleLookPointerDown(12, 418, 300, 1400);
+    state.handleLookPointerMove(12, 418, 300 + TOUCH_TAP_MAX_MOVE_PX + 4);
+    state.handleLookPointerUpOrCancel(12, false, 1480);
+    expect(onJump).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger onJump when two taps are spaced beyond TOUCH_DOUBLE_TAP_WINDOW_MS', () => {
+    const onJump = vi.fn();
+    const state = new TouchControlState({ onJump });
+
+    state.handleLookPointerDown(10, 500, 300, 1000);
+    state.handleLookPointerUpOrCancel(10, false, 1100);
+
+    state.handleLookPointerDown(11, 502, 301, 1380);
+    state.handleLookPointerUpOrCancel(11, false, 1100 + TOUCH_DOUBLE_TAP_WINDOW_MS + 1);
+    expect(onJump).not.toHaveBeenCalled();
+  });
+
+  it('ignores long presses and joystick taps for onJump', () => {
+    const onJump = vi.fn();
+    const state = new TouchControlState({ onJump });
+
+    // Long press on look zone
+    state.handleLookPointerDown(10, 500, 300, 1000);
+    state.handleLookPointerUpOrCancel(10, false, 1000 + TOUCH_TAP_MAX_DURATION_MS + 1);
+    state.handleLookPointerDown(11, 500, 300, 1300);
+    state.handleLookPointerUpOrCancel(11, false, 1360);
+    expect(onJump).not.toHaveBeenCalled();
+
+    // Double-tap strictly on joystick must never trigger onJump
+    state.handleMovePointerDown(1, 100, 300, 100, 300);
+    state.handleMovePointerUpOrCancel(1);
+    state.handleMovePointerDown(2, 100, 300, 100, 300);
+    state.handleMovePointerUpOrCancel(2);
+    expect(onJump).not.toHaveBeenCalled();
   });
 });
 

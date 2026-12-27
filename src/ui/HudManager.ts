@@ -2,7 +2,12 @@
 // HudManager — Welcome screen, mode selector, player name, door prompt,
 // Zombie HUD (HP, counter, timer, flashlight), damage flash, defeat & pause
 // =========================================================================
-import type { HighScoreEntry, SpawnPreference } from '../contracts/gameConfigSchema.ts';
+import type {
+  HighScoreEntry,
+  ScorePlatform,
+  SpawnPreference,
+} from '../contracts/gameConfigSchema.ts';
+import { filterHighScoresByPlatform } from '../data/scoreStore.ts';
 import type { PlanSourceKind } from '../data/planLoader.ts';
 import type { GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
 import type { WeaponHudState, WeaponId } from '../combat/WeaponSystem.ts';
@@ -146,11 +151,15 @@ export class HudManager {
   private readonly victoryTimeValue = getEl<HTMLElement>('victory-time-value');
   private readonly victoryZombiesValue = getEl<HTMLElement>('victory-zombies-value');
   private readonly victoryScoresList = getEl<HTMLElement>('victory-scores-list');
+  private readonly victoryScoresTabDesktop = getEl<HTMLButtonElement>('victory-scores-tab-desktop');
+  private readonly victoryScoresTabMobile = getEl<HTMLButtonElement>('victory-scores-tab-mobile');
   private readonly btnVictoryRetry = getEl<HTMLButtonElement>('btn-victory-retry');
   private readonly btnVictoryHome = getEl<HTMLButtonElement>('btn-victory-home');
   private readonly btnToggleScores = getEl<HTMLButtonElement>('btn-toggle-scores');
   private readonly welcomeScoresPanel = getEl<HTMLElement>('welcome-scores-panel');
   private readonly welcomeScoresList = getEl<HTMLElement>('welcome-scores-list');
+  private readonly welcomeScoresTabDesktop = getEl<HTMLButtonElement>('welcome-scores-tab-desktop');
+  private readonly welcomeScoresTabMobile = getEl<HTMLButtonElement>('welcome-scores-tab-mobile');
   private readonly toast = getEl<HTMLElement>('toast');
   private readonly lightingToast = getEl<HTMLElement>('lighting-toast');
   private readonly lightingToastSwatch = getEl<HTMLElement>('lighting-toast-swatch');
@@ -230,6 +239,10 @@ export class HudManager {
   private ready = false;
   private touchMobileMode = false;
   private mobileEcoEnabled = false;
+  private activeScorePlatform: ScorePlatform = 'desktop';
+  private welcomeScoresCache: readonly HighScoreEntry[] = [];
+  private victoryScoresCache: readonly HighScoreEntry[] = [];
+  private victoryHighlightId: string | undefined;
   private advancedEffectsPreference = true;
   private nativeShareAvailable = false;
   private toastTimer: number | null = null;
@@ -366,6 +379,10 @@ export class HudManager {
       const hidden = this.welcomeScoresPanel.classList.toggle('hidden');
       this.btnToggleScores.textContent = hidden ? 'Meilleurs scores' : 'Masquer les scores';
     });
+    this.welcomeScoresTabDesktop.addEventListener('click', () => this.setScorePlatformTab('desktop'));
+    this.welcomeScoresTabMobile.addEventListener('click', () => this.setScorePlatformTab('mobile'));
+    this.victoryScoresTabDesktop.addEventListener('click', () => this.setScorePlatformTab('desktop'));
+    this.victoryScoresTabMobile.addEventListener('click', () => this.setScorePlatformTab('mobile'));
     this.btnDriveSync.addEventListener('click', () => callbacks.onDriveSync?.());
     this.btnDriveDisconnect.addEventListener('click', () => callbacks.onDriveDisconnect?.());
     this.btnReloadPlan.addEventListener('click', () => callbacks.onReloadPlan());
@@ -431,9 +448,10 @@ export class HudManager {
     this.modeZombieBtn.disabled = false;
     this.choiceGrid?.classList.remove('choice-grid-single');
     this.btnToggleScores.classList.remove('hidden');
+    this.setScorePlatformTab(enabled ? 'mobile' : 'desktop');
     if (enabled) {
       this.welcomeControlsNote.innerHTML =
-        'Déplacement : <strong>Joystick gauche</strong> (sprint auto à fond) · Caméra : <strong>Glisser</strong> · Portes &amp; combat : boutons à droite';
+        'Déplacement : <strong>Joystick gauche</strong> (sprint auto à fond) · Caméra : <strong>Glisser</strong> · Sauter : <strong>Double-tap</strong> · Portes &amp; combat : boutons à droite';
       this.sensitivityLabel.textContent = 'Sensibilité tactile';
       const fsSupported = isFullscreenSupported();
       this.btnTouchFullscreen.classList.toggle('hidden', !fsSupported);
@@ -651,16 +669,43 @@ export class HudManager {
     }, 130);
   }
 
+  private setScorePlatformTab(platform: ScorePlatform): void {
+    this.activeScorePlatform = platform;
+    const isDesktop = platform === 'desktop';
+    const pairs: Array<[HTMLButtonElement, boolean]> = [
+      [this.welcomeScoresTabDesktop, isDesktop],
+      [this.welcomeScoresTabMobile, !isDesktop],
+      [this.victoryScoresTabDesktop, isDesktop],
+      [this.victoryScoresTabMobile, !isDesktop],
+    ];
+    for (const [btn, active] of pairs) {
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    this.renderScoresInto(this.welcomeScoresList, this.welcomeScoresCache, undefined, platform);
+    this.renderScoresInto(
+      this.victoryScoresList,
+      this.victoryScoresCache,
+      this.victoryHighlightId,
+      platform
+    );
+  }
+
   public renderScoresInto(
     container: HTMLElement,
     scores: readonly HighScoreEntry[],
-    highlightId?: string
+    highlightId?: string,
+    platform: ScorePlatform = this.activeScorePlatform
   ): void {
+    const filtered = filterHighScoresByPlatform(scores, platform);
     container.innerHTML = '';
-    if (scores.length === 0) {
+    if (filtered.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'scores-empty';
-      empty.textContent = 'Aucun score enregistré pour le moment.';
+      empty.textContent =
+        platform === 'mobile'
+          ? 'Aucun score Mobile enregistré pour le moment. Terminez une partie Zombie sur mobile pour ouvrir le classement.'
+          : 'Aucun score Desktop enregistré pour le moment. Terminez une partie Zombie sur ordinateur pour ouvrir le classement.';
       container.appendChild(empty);
       return;
     }
@@ -679,7 +724,7 @@ export class HudManager {
     table.appendChild(thead);
 
     const tbody = document.createElement('tbody');
-    scores.forEach((entry, idx) => {
+    filtered.forEach((entry, idx) => {
       const tr = document.createElement('tr');
       if (highlightId && entry.id === highlightId) {
         tr.className = 'is-current';
@@ -708,7 +753,13 @@ export class HudManager {
   }
 
   public setWelcomeScores(scores: readonly HighScoreEntry[]): void {
-    this.renderScoresInto(this.welcomeScoresList, scores);
+    this.welcomeScoresCache = scores;
+    this.renderScoresInto(
+      this.welcomeScoresList,
+      scores,
+      undefined,
+      this.activeScorePlatform
+    );
   }
 
   public triggerDamageFlash(): void {
@@ -1015,7 +1066,9 @@ export class HudManager {
     this.victoryTimeValue.textContent = formatChrono(snapshot.elapsedSec);
     this.victoryZombiesValue.textContent = `${snapshot.zombiesTotal - snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
     this.victoryRecordBadge.classList.toggle('hidden', !isNewRecord);
-    this.renderScoresInto(this.victoryScoresList, scores, highlightId);
+    this.victoryScoresCache = scores;
+    this.victoryHighlightId = highlightId;
+    this.setScorePlatformTab(this.touchMobileMode ? 'mobile' : 'desktop');
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.exportOverlay.classList.add('hidden');
