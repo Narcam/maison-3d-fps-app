@@ -447,8 +447,17 @@ h2 {
 .slider-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-size: 0.86rem;
   font-weight: 600;
+}
+
+.setting-hint {
+  margin: 4px 0 0;
+  font-size: 0.74rem;
+  color: #64748b;
+  line-height: 1.35;
 }
 
 input[type='range'] {
@@ -1317,6 +1326,19 @@ input[type='range'] {
 }
 
 @media (max-width: 480px) {
+  .lighting-grid {
+    gap: 4px;
+  }
+
+  .lighting-btn {
+    padding: 5px 2px;
+    font-size: 0.62rem;
+  }
+
+  .lighting-btn.active {
+    padding: 4px 1px;
+  }
+
   .touch-action-btn {
     min-width: 44px;
     min-height: 44px;

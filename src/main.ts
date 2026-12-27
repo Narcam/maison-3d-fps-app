@@ -14,6 +14,10 @@ import {
 } from './data/planLoader.ts';
 import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
+import {
+  STORAGE_MOBILE_ECO_KEY,
+  resolveInitialEcoMode,
+} from './engine/graphicsProfile.ts';
 import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
 import {
@@ -149,6 +153,26 @@ function saveAdvancedFxEnabled(enabled: boolean): void {
   }
 }
 
+function loadSavedMobileEcoPreference(): boolean | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MOBILE_ECO_KEY);
+    if (raw === null) return null;
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveMobileEcoPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_MOBILE_ECO_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 function loadVisitLightingPreset(): LightingPresetId {
   try {
     const raw = window.localStorage.getItem(STORAGE_VISIT_LIGHTING_KEY);
@@ -181,6 +205,12 @@ async function bootstrap(): Promise<void> {
   gameConfig.highScores = resolveHighScores(gameConfig.highScores, scoresFromServer);
   let playerName = loadSavedPlayerName();
   let advancedFxEnabled = loadAdvancedFxEnabled();
+  const ecoResolution = resolveInitialEcoMode({
+    isTouchMobile: touchMobileMode,
+    savedPreference: loadSavedMobileEcoPreference(),
+    search: window.location.search,
+  });
+  let mobileEcoEnabled = ecoResolution.ecoMode;
   let visitLightingPreset = loadVisitLightingPreset();
   let exportAspect: ExportAspectPreset = '16:9';
   let exportLanguage: ExportLanguage = 'fr';
@@ -376,6 +406,12 @@ async function bootstrap(): Promise<void> {
       soundEngine.toggleMusicMute();
       hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
     },
+    onToggleMobileEco: () => {
+      mobileEcoEnabled = !mobileEcoEnabled;
+      saveMobileEcoPreference(mobileEcoEnabled);
+      engine?.setMobileEcoEnabled(mobileEcoEnabled);
+      hud.setMobileEcoState(mobileEcoEnabled);
+    },
     onToggleAdvancedEffects: () => {
       advancedFxEnabled = !advancedFxEnabled;
       saveAdvancedFxEnabled(advancedFxEnabled);
@@ -545,6 +581,7 @@ async function bootstrap(): Promise<void> {
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
   hud.setAdvancedEffectsState(advancedFxEnabled);
+  hud.setMobileEcoState(mobileEcoEnabled);
   hud.setLightingPreset(visitLightingPreset);
   hud.setWelcomeScores(gameConfig.highScores);
 
@@ -619,7 +656,8 @@ async function bootstrap(): Promise<void> {
           })();
         },
       },
-      touchMobileMode
+      touchMobileMode,
+      mobileEcoEnabled
     );
     engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);

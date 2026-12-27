@@ -30,6 +30,7 @@ export interface HudCallbacks {
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
+  onToggleMobileEco: () => void;
   onToggleAdvancedEffects: () => void;
   onLightingPresetChange: (preset: LightingPresetId) => void;
   onOpenExport: () => void;
@@ -166,6 +167,8 @@ export class HudManager {
   private readonly volumeValue = getEl<HTMLElement>('volume-value');
   private readonly btnToggleMute = getEl<HTMLButtonElement>('btn-toggle-mute');
   private readonly btnToggleMusicMute = getEl<HTMLButtonElement>('btn-toggle-music-mute');
+  private readonly btnToggleEco = getEl<HTMLButtonElement>('btn-toggle-eco');
+  private readonly ecoProfileHint = getEl<HTMLElement>('eco-profile-hint');
   private readonly btnToggleFx = getEl<HTMLButtonElement>('btn-toggle-fx');
   private readonly pauseLightingSection = getEl<HTMLElement>('pause-lighting-section');
   private readonly pauseTeleportSection = getEl<HTMLElement>('pause-teleport-section');
@@ -209,6 +212,8 @@ export class HudManager {
   private selectedSpawn: SpawnPreference = 'interior';
   private ready = false;
   private touchMobileMode = false;
+  private mobileEcoEnabled = false;
+  private advancedEffectsPreference = true;
   private nativeShareAvailable = false;
   private toastTimer: number | null = null;
   private lightingToastTimer: number | null = null;
@@ -335,7 +340,14 @@ export class HudManager {
       callbacks.onToggleMusicMute();
     });
 
+    this.btnToggleEco.addEventListener('click', () => {
+      callbacks.onToggleMobileEco();
+    });
+
     this.btnToggleFx.addEventListener('click', () => {
+      if (this.mobileEcoEnabled) {
+        return;
+      }
       callbacks.onToggleAdvancedEffects();
     });
 
@@ -419,8 +431,30 @@ export class HudManager {
     this.btnToggleMusicMute.textContent = musicMuted ? 'Musique OFF' : 'Musique ON';
   }
 
+  private syncGraphicsControls(): void {
+    this.btnToggleEco.textContent = this.mobileEcoEnabled ? 'Activé' : 'Désactivé';
+    this.btnToggleEco.setAttribute('aria-pressed', this.mobileEcoEnabled ? 'true' : 'false');
+    this.ecoProfileHint.classList.toggle('hidden', !this.mobileEcoEnabled);
+
+    if (this.mobileEcoEnabled) {
+      this.btnToggleFx.textContent = 'Auto OFF (Éco)';
+      this.btnToggleFx.disabled = true;
+      this.btnToggleFx.setAttribute('aria-disabled', 'true');
+    } else {
+      this.btnToggleFx.textContent = this.advancedEffectsPreference ? 'Activés' : 'Désactivés';
+      this.btnToggleFx.disabled = false;
+      this.btnToggleFx.removeAttribute('aria-disabled');
+    }
+  }
+
+  public setMobileEcoState(enabled: boolean): void {
+    this.mobileEcoEnabled = enabled;
+    this.syncGraphicsControls();
+  }
+
   public setAdvancedEffectsState(enabled: boolean): void {
-    this.btnToggleFx.textContent = enabled ? 'Activés' : 'Désactivés';
+    this.advancedEffectsPreference = enabled;
+    this.syncGraphicsControls();
   }
 
   public setLightingPreset(preset: LightingPresetId): void {
@@ -662,7 +696,7 @@ export class HudManager {
     this.crosshair.classList.remove('hidden');
     this.inGameHint.classList.toggle('hidden', this.touchMobileMode);
     this.touchControlsLayer.classList.toggle('hidden', !this.touchMobileMode);
-    this.hudPlayerName.classList.remove('hidden');
+    this.hudPlayerName.classList.toggle('hidden', this.touchMobileMode);
     const isZombie = mode === 'zombie';
     this.zombieHud.classList.toggle('hidden', !isZombie);
     this.weaponBar.classList.toggle('hidden', !isZombie);

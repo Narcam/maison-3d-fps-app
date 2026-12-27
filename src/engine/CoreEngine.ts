@@ -31,6 +31,10 @@ import {
   type SceneExportSnapshot,
 } from '../export/nanoBananaPrompt.ts';
 import { inspectVisibleScene } from '../export/sceneInspector.ts';
+import {
+  applyShadowCastBudget,
+  computeGraphicsRenderSettings,
+} from './graphicsProfile.ts';
 
 export interface CoreEngineCallbacks {
   onLockChange?: (locked: boolean) => void;
@@ -61,6 +65,7 @@ export class CoreEngine {
   private readonly callbacks: CoreEngineCallbacks;
 
   private advancedEffectsEnabled = true;
+  private mobileEcoEnabled = false;
   private visitLightingPreset: LightingPresetId = DEFAULT_LIGHTING_PRESET;
 
   private world: BuiltWorld;
@@ -76,9 +81,16 @@ export class CoreEngine {
   private readonly handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    const settings = computeGraphicsRenderSettings(
+      this.mobileEcoEnabled,
+      window.devicePixelRatio,
+      this.advancedEffectsEnabled
+    );
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(settings.pixelRatio);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(settings.pixelRatio);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
   };
@@ -91,7 +103,8 @@ export class CoreEngine {
     isDemoPlan: boolean,
     soundEngine: SoundEngine,
     callbacks: CoreEngineCallbacks,
-    touchMode: boolean
+    touchMode: boolean,
+    mobileEcoMode: boolean
   ) {
     this.container = container;
     this.activePlan = initialPlan;
@@ -100,6 +113,7 @@ export class CoreEngine {
     this.physics = physics;
     this.soundEngine = soundEngine;
     this.callbacks = callbacks;
+    this.mobileEcoEnabled = mobileEcoMode;
 
     this.scene = new THREE.Scene();
     const width = container.clientWidth || window.innerWidth;
@@ -107,12 +121,18 @@ export class CoreEngine {
     this.camera = new THREE.PerspectiveCamera(gameConfig.settings.fov, width / height, 0.08, 180);
     this.scene.add(this.camera);
 
+    const initialRenderSettings = computeGraphicsRenderSettings(
+      this.mobileEcoEnabled,
+      window.devicePixelRatio,
+      this.advancedEffectsEnabled
+    );
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(initialRenderSettings.pixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -216,8 +236,26 @@ export class CoreEngine {
       },
     });
     this.controller.setTouchMode(touchMode);
+    this.applyGraphicsProfile();
 
     window.addEventListener('resize', this.handleResize);
+  }
+
+  private isEffectiveBloomEnabled(): boolean {
+    return !this.mobileEcoEnabled && this.advancedEffectsEnabled;
+  }
+
+  private applyGraphicsProfile(): void {
+    const settings = computeGraphicsRenderSettings(
+      this.mobileEcoEnabled,
+      window.devicePixelRatio,
+      this.advancedEffectsEnabled
+    );
+    this.renderer.setPixelRatio(settings.pixelRatio);
+    this.composer.setPixelRatio(settings.pixelRatio);
+    this.world.setShadowMapSize(settings.shadowMapSize);
+    applyShadowCastBudget(this.world.itemsRoot, settings.ecoMode);
+    this.world.setNightLightBudget(settings.maxNightPointLights, this.camera.position);
   }
 
   private createModeContext(): GameModeContext {
@@ -287,7 +325,8 @@ export class CoreEngine {
     isDemoPlan: boolean,
     soundEngine: SoundEngine,
     callbacks: CoreEngineCallbacks = {},
-    touchMode = false
+    touchMode = false,
+    mobileEcoMode = false
   ): Promise<CoreEngine> {
     const physics = await PhysicsWorld.create();
     return new CoreEngine(
@@ -298,7 +337,8 @@ export class CoreEngine {
       isDemoPlan,
       soundEngine,
       callbacks,
-      touchMode
+      touchMode,
+      mobileEcoMode
     );
   }
 
@@ -324,6 +364,7 @@ export class CoreEngine {
       isDemoPlan,
       this.physics.playableBounds
     );
+    this.applyGraphicsProfile();
 
     const activeMode = this.modeManager.getActiveMode();
     if (activeMode) {
@@ -431,6 +472,7 @@ export class CoreEngine {
     const spawn = this.physics.findSafeSpawn(this.activePlan, preference);
     this.physics.setPlayerFeetPosition(spawn.x, spawn.y, spawn.z);
     this.controller.resetPose(spawn.x, spawn.y, spawn.z, spawn.yawRad);
+    this.world.updateNightLightsForPlayer(this.camera.position, true);
     return spawn;
   }
 
@@ -444,6 +486,15 @@ export class CoreEngine {
 
   public isAdvancedEffectsEnabled(): boolean {
     return this.advancedEffectsEnabled;
+  }
+
+  public setMobileEcoEnabled(enabled: boolean): void {
+    this.mobileEcoEnabled = enabled;
+    this.applyGraphicsProfile();
+  }
+
+  public isMobileEcoEnabled(): boolean {
+    return this.mobileEcoEnabled;
   }
 
   public setVisitLightingPreset(id: LightingPresetId): void {
@@ -519,7 +570,7 @@ export class CoreEngine {
       this.camera.updateProjectionMatrix();
       this.world.updateSkyPosition(this.camera.position);
 
-      if (this.advancedEffectsEnabled) {
+      if (this.isEffectiveBloomEnabled()) {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
@@ -538,7 +589,7 @@ export class CoreEngine {
       this.camera.updateProjectionMatrix();
       this.world.updateSkyPosition(this.camera.position);
 
-      if (this.advancedEffectsEnabled) {
+      if (this.isEffectiveBloomEnabled()) {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
@@ -557,9 +608,10 @@ export class CoreEngine {
       this.world.update(dt);
       this.controller.update(dt, this.physics);
       this.modeManager.update(dt, this.createModeContext());
+      this.world.updateNightLightsForPlayer(this.camera.position);
       this.emitDoorTarget();
       this.world.updateSkyPosition(this.camera.position);
-      if (this.advancedEffectsEnabled) {
+      if (this.isEffectiveBloomEnabled()) {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
