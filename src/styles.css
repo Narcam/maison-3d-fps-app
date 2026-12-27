@@ -993,6 +993,74 @@ body.touch-mobile .scores-tab {
   text-align: center;
 }
 
+.scores-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scores-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.scores-sync-badge.is-drive {
+  background: var(--drive-bg);
+  color: var(--drive-fg);
+}
+
+.scores-sync-badge.is-local {
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text-muted);
+}
+
+.scores-sync-badge.is-syncing {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.scores-sync-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  flex: 1 1 auto;
+}
+
+.scores-refresh-btn {
+  appearance: none;
+  border: 1px solid rgba(55, 48, 163, 0.25);
+  background: #ffffff;
+  color: var(--drive-fg);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.scores-refresh-btn:hover:not(:disabled) {
+  background: var(--drive-bg);
+}
+
+.scores-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+body.touch-mobile .scores-refresh-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
 .badge-zombie {
   background: #fee2e2;
   color: #991b1b;

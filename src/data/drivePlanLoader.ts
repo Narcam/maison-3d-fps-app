@@ -6,6 +6,7 @@
 import { parsePlanMaison, type PlanMaison } from '../contracts/planSchema.ts';
 
 export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const DRIVE_READWRITE_SCOPE = 'https://www.googleapis.com/auth/drive';
 export const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 export const TOKEN_EXPIRY_MARGIN_MS = 60_000;
 export const STORAGE_DRIVE_TOKEN_KEY = 'maison3d_drive_oauth_token_v1';
@@ -13,6 +14,7 @@ export const STORAGE_DRIVE_FOLDER_KEY = 'maison3d_drive_folder_id_v1';
 export const PLAN_FILENAME = 'plan_maison.json';
 
 const DRIVE_FOLDER_URL_RE = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([^/?#]+)/i;
+const DRIVE_FILE_URL_RE = /drive\.google\.com\/file\/(?:u\/\d+\/)?d\/([^/?#]+)/i;
 const DRIVE_ID_QUERY_RE = /[?&]id=([^&#]+)/i;
 const DRIVE_ID_VALID_RE = /^[A-Za-z0-9_-]{5,128}$/;
 
@@ -21,6 +23,7 @@ export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promis
 export interface StoredDriveToken {
   accessToken: string;
   expiresAt: number;
+  scope?: string;
 }
 
 export interface DrivePlanFetchResult {
@@ -33,11 +36,13 @@ export interface DrivePlanFetchResult {
 export interface DriveEnvConfig {
   clientId: string;
   defaultFolderId: string;
+  scoresFileId: string;
 }
 
 interface GisTokenResponse {
   access_token?: string;
   expires_in?: number;
+  scope?: string;
   error?: string;
   error_description?: string;
 }
@@ -147,11 +152,77 @@ export function normalizeDriveFolderId(raw: string): string {
   return candidate;
 }
 
+/**
+ * Validates and extracts a Google Drive file ID from a raw ID or Drive URL.
+ * Explicitly rejects email addresses containing '@'.
+ */
+export function normalizeDriveFileId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Identifiant de fichier Google Drive vide.');
+  }
+  if (trimmed.includes('@')) {
+    throw new Error(
+      'Identifiant de fichier invalide : ne saisissez pas une adresse e-mail, mais l’ID ou le lien du fichier Google Drive.'
+    );
+  }
+
+  let candidate = trimmed;
+  const fileMatch = DRIVE_FILE_URL_RE.exec(trimmed);
+  if (fileMatch && fileMatch[1]) {
+    candidate = fileMatch[1];
+  } else {
+    const queryMatch = DRIVE_ID_QUERY_RE.exec(trimmed);
+    if (queryMatch && queryMatch[1]) {
+      candidate = queryMatch[1];
+    } else {
+      const noQuery = trimmed.split(/[?#]/, 1)[0] ?? trimmed;
+      candidate = noQuery.replace(/^\/+|\/+$/g, '');
+    }
+  }
+
+  if (!DRIVE_ID_VALID_RE.test(candidate)) {
+    throw new Error(
+      'Identifiant de fichier Google Drive invalide. Utilisez l’ID alphanumérique ou l’URL https://drive.google.com/file/d/<ID>/view.'
+    );
+  }
+
+  return candidate;
+}
+
 export function getDriveEnvConfig(): DriveEnvConfig {
   const env = import.meta.env;
   const clientId = (env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
   const defaultFolderId = (env.VITE_DRIVE_FOLDER_ID ?? '').trim();
-  return { clientId, defaultFolderId };
+  const scoresFileId = (env.VITE_SCORES_FILE_ID ?? '').trim();
+  return { clientId, defaultFolderId, scoresFileId };
+}
+
+export function resolveDriveScoresFileId(options?: { envFileId?: string }): string | null {
+  const raw = (options?.envFileId ?? import.meta.env.VITE_SCORES_FILE_ID ?? '').trim();
+  if (!raw) return null;
+  try {
+    return normalizeDriveFileId(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveRequiredDriveScope(scoresFileId?: string | null): string {
+  const candidate =
+    scoresFileId !== undefined ? (scoresFileId ?? '') : getDriveEnvConfig().scoresFileId;
+  return candidate.trim().length > 0 ? DRIVE_READWRITE_SCOPE : DRIVE_READONLY_SCOPE;
+}
+
+function tokenHasRequiredScope(storedScope: string | undefined, requiredScope: string): boolean {
+  if (requiredScope === DRIVE_READONLY_SCOPE) {
+    if (!storedScope) return true;
+    const scopes = storedScope.trim().split(/\s+/);
+    return scopes.includes(DRIVE_READONLY_SCOPE) || scopes.includes(DRIVE_READWRITE_SCOPE);
+  }
+  if (!storedScope) return false;
+  const scopes = storedScope.trim().split(/\s+/);
+  return scopes.includes(requiredScope);
 }
 
 export function resolveDriveFolderId(options?: {
@@ -202,12 +273,15 @@ export function saveDriveToken(
   accessToken: string,
   expiresInSec: number,
   nowMs = Date.now(),
-  storage?: Storage
+  storage?: Storage,
+  scope?: string
 ): StoredDriveToken {
   const safeExpiresInSec = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 0;
+  const trimmedScope = scope?.trim();
   const token: StoredDriveToken = {
     accessToken: accessToken.trim(),
     expiresAt: nowMs + Math.round(safeExpiresInSec * 1000),
+    ...(trimmedScope ? { scope: trimmedScope } : {}),
   };
   const store = resolveStorage(storage);
   if (store) {
@@ -232,7 +306,8 @@ export function clearDriveToken(storage?: Storage): void {
 
 export function getValidDriveToken(
   nowMs = Date.now(),
-  storage?: Storage
+  storage?: Storage,
+  requiredScope?: string
 ): StoredDriveToken | null {
   const store = resolveStorage(storage);
   if (!store) return null;
@@ -254,6 +329,7 @@ export function getValidDriveToken(
     const record = parsed as Record<string, unknown>;
     const accessToken = record['accessToken'];
     const expiresAt = record['expiresAt'];
+    const storedScope = typeof record['scope'] === 'string' ? record['scope'].trim() : undefined;
     if (
       typeof accessToken !== 'string' ||
       accessToken.trim().length === 0 ||
@@ -264,9 +340,14 @@ export function getValidDriveToken(
       clearDriveToken(store);
       return null;
     }
+    if (requiredScope && !tokenHasRequiredScope(storedScope, requiredScope)) {
+      clearDriveToken(store);
+      return null;
+    }
     return {
       accessToken: accessToken.trim(),
       expiresAt,
+      ...(storedScope ? { scope: storedScope } : {}),
     };
   } catch {
     clearDriveToken(store);
@@ -353,7 +434,7 @@ export function loadGisScript(timeoutMs = 10_000): Promise<GoogleOAuth2Api> {
 
 export async function requestDriveAccessToken(
   clientId: string,
-  options?: { storage?: Storage; prompt?: string }
+  options?: { storage?: Storage; prompt?: string; scope?: string }
 ): Promise<StoredDriveToken> {
   const trimmedClientId = clientId.trim();
   if (!trimmedClientId) {
@@ -361,11 +442,12 @@ export async function requestDriveAccessToken(
   }
 
   const oauth2 = await loadGisScript();
+  const requestedScope = (options?.scope ?? resolveRequiredDriveScope()).trim() || DRIVE_READONLY_SCOPE;
 
   return new Promise<StoredDriveToken>((resolve, reject) => {
     const tokenClient = oauth2.initTokenClient({
       client_id: trimmedClientId,
-      scope: DRIVE_READONLY_SCOPE,
+      scope: requestedScope,
       callback: (response: GisTokenResponse) => {
         if (response.error) {
           const detail = response.error_description
@@ -384,7 +466,10 @@ export async function requestDriveAccessToken(
           reject(new DriveApiError('Aucun jeton OAuth retourné par Google.'));
           return;
         }
-        resolve(saveDriveToken(tokenValue, expiresIn, Date.now(), options?.storage));
+        const grantedScope = response.scope?.trim() || requestedScope;
+        resolve(
+          saveDriveToken(tokenValue, expiresIn, Date.now(), options?.storage, grantedScope)
+        );
       },
       error_callback: (err) => {
         const message =
