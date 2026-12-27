@@ -7,6 +7,7 @@ import {
   HighScoreEntrySchema,
   type GameConfig,
   type HighScoreEntry,
+  type ScorePlatform,
 } from '../contracts/gameConfigSchema.ts';
 import { saveGameConfig } from './planLoader.ts';
 
@@ -19,6 +20,7 @@ export interface ScoreInput {
   dateIso?: string;
   hpRemaining?: number;
   zombiesEliminated?: number;
+  platform?: ScorePlatform;
 }
 
 export interface RecordScoreResult {
@@ -55,26 +57,37 @@ function writeLocalScores(scores: readonly HighScoreEntry[]): void {
   }
 }
 
+function compareScores(a: HighScoreEntry, b: HighScoreEntry): number {
+  if (a.durationSec !== b.durationSec) {
+    return a.durationSec - b.durationSec;
+  }
+  return a.achievedAt.localeCompare(b.achievedAt);
+}
+
+export function filterHighScoresByPlatform(
+  entries: readonly HighScoreEntry[],
+  platform: ScorePlatform,
+  limit = HIGH_SCORE_LIMIT
+): HighScoreEntry[] {
+  const seen = new Set<string>();
+  const filtered: HighScoreEntry[] = [];
+  for (const e of entries) {
+    const entryPlatform: ScorePlatform = e.platform ?? 'desktop';
+    if (entryPlatform !== platform || seen.has(e.id)) continue;
+    seen.add(e.id);
+    filtered.push({ ...e, platform: entryPlatform });
+  }
+  filtered.sort(compareScores);
+  return filtered.slice(0, Math.max(1, limit));
+}
+
 export function sortAndTrimHighScores(
   entries: readonly HighScoreEntry[],
   limit = HIGH_SCORE_LIMIT
 ): HighScoreEntry[] {
-  const seen = new Set<string>();
-  const deduped: HighScoreEntry[] = [];
-  for (const e of entries) {
-    if (seen.has(e.id)) continue;
-    seen.add(e.id);
-    deduped.push(e);
-  }
-
-  deduped.sort((a, b) => {
-    if (a.durationSec !== b.durationSec) {
-      return a.durationSec - b.durationSec;
-    }
-    return a.achievedAt.localeCompare(b.achievedAt);
-  });
-
-  return deduped.slice(0, Math.max(1, limit));
+  const desktop = filterHighScoresByPlatform(entries, 'desktop', limit);
+  const mobile = filterHighScoresByPlatform(entries, 'mobile', limit);
+  return [...desktop, ...mobile].sort(compareScores);
 }
 
 export function recordHighScore(
@@ -86,6 +99,7 @@ export function recordHighScore(
   const safeTimeMs = Math.max(0, Math.round(input.timeMs));
   const durationSec = Number((safeTimeMs / 1000).toFixed(3));
   const dateIso = input.dateIso ?? new Date().toISOString();
+  const platform: ScorePlatform = input.platform ?? 'desktop';
   const id = `sc_${safeTimeMs}_${Math.random().toString(36).slice(2, 8)}`;
 
   const entry: HighScoreEntry = HighScoreEntrySchema.parse({
@@ -96,10 +110,12 @@ export function recordHighScore(
     zombiesEliminated: Math.min(10, Math.max(0, Math.round(input.zombiesEliminated ?? 10))),
     hpRemaining: Math.min(100, Math.max(0, Math.round(input.hpRemaining ?? 100))),
     achievedAt: dateIso,
+    platform,
   });
 
   const sorted = sortAndTrimHighScores([...existing, entry], limit);
-  const idx = sorted.findIndex((s) => s.id === entry.id);
+  const platformBoard = filterHighScoresByPlatform(sorted, platform, limit);
+  const idx = platformBoard.findIndex((s) => s.id === entry.id);
   const rank = idx >= 0 ? idx + 1 : 0;
 
   return {

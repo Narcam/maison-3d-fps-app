@@ -891,6 +891,14 @@ body.touch-mobile .lighting-toast {
   gap: 8px;
 }
 
+.scores-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .scores-title {
   margin: 0;
   font-size: 0.74rem;
@@ -898,6 +906,55 @@ body.touch-mobile .lighting-toast {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
+}
+
+.scores-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.scores-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+.scores-tab:hover {
+  color: var(--text-main);
+}
+
+.scores-tab.active {
+  background: #ffffff;
+  color: var(--text-main);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+body.touch-mobile .scores-tab {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+}
+
+@media (pointer: coarse) {
+  .scores-tab {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 12px;
+  }
 }
 
 .scores-table-wrap {
