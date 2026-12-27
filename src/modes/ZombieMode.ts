@@ -41,7 +41,7 @@ export class ZombieMode implements IGameMode {
     this.hudEmitAccum = 0;
     this.victoryTriggered = false;
 
-    this.flashlight = new Flashlight(ctx.scene, ctx.camera);
+    this.flashlight = new Flashlight(ctx.scene, ctx.camera, ctx.mobileEcoEnabled);
     this.bloodEffect = new BloodEffect(ctx.scene);
 
     const playerPos = ctx.physics.getPlayerFeetPosition();
@@ -106,7 +106,8 @@ export class ZombieMode implements IGameMode {
             ctx.onZombieVictory?.(this.buildSnapshot(ctx));
           }
         },
-      }
+      },
+      ctx.mobileEcoEnabled
     );
 
     // Register solid world roots so walls, partitions, furniture, windows & closed doors occlude combat
@@ -142,7 +143,8 @@ export class ZombieMode implements IGameMode {
         ctx.isMoving,
         ctx.isSprinting,
         this.zombieManager.getOcclusionQuery(),
-        this.zombieManager
+        this.zombieManager,
+        ctx.touchMode
       );
     }
 
@@ -205,7 +207,16 @@ export class ZombieMode implements IGameMode {
     if (!ctx.isPlaying || this.health.isDead || this.victoryTriggered) return;
     if (!this.weaponSystem || !this.zombieManager) return;
     this.weaponSystem.setPrimaryHeld(true);
-    this.weaponSystem.tryFire(this.zombieManager.getOcclusionQuery(), this.zombieManager);
+    this.weaponSystem.tryFire(
+      this.zombieManager.getOcclusionQuery(),
+      this.zombieManager,
+      ctx.touchMode
+    );
+  }
+
+  public onGraphicsProfileChange(ecoMode: boolean): void {
+    this.flashlight?.setEcoMode(ecoMode);
+    this.zombieManager?.setEcoMode(ecoMode);
   }
 
   public onPrimaryRelease(_ctx: GameModeContext): void {

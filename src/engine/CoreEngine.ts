@@ -63,6 +63,7 @@ export class CoreEngine {
   private readonly zombieMode: ZombieMode;
   private readonly soundEngine: SoundEngine;
   private readonly callbacks: CoreEngineCallbacks;
+  private readonly touchMode: boolean;
 
   private advancedEffectsEnabled = true;
   private mobileEcoEnabled = false;
@@ -113,6 +114,7 @@ export class CoreEngine {
     this.physics = physics;
     this.soundEngine = soundEngine;
     this.callbacks = callbacks;
+    this.touchMode = touchMode;
     this.mobileEcoEnabled = mobileEcoMode;
 
     this.scene = new THREE.Scene();
@@ -256,6 +258,7 @@ export class CoreEngine {
     this.world.setShadowMapSize(settings.shadowMapSize);
     applyShadowCastBudget(this.world.itemsRoot, settings.ecoMode);
     this.world.setNightLightBudget(settings.maxNightPointLights, this.camera.position);
+    this.modeManager.getActiveMode()?.onGraphicsProfileChange?.(settings.ecoMode);
   }
 
   private createModeContext(): GameModeContext {
@@ -274,6 +277,8 @@ export class CoreEngine {
       isPlaying: this.sessionPlaying,
       isMoving: movement.isMoving,
       isSprinting: movement.isSprinting,
+      touchMode: this.touchMode,
+      mobileEcoEnabled: this.mobileEcoEnabled,
       onZombieHudUpdate: this.callbacks.onZombieHudUpdate,
       onPlayerHit: this.callbacks.onPlayerHit,
       onZombieDefeat: this.callbacks.onZombieDefeat,
@@ -403,6 +408,24 @@ export class CoreEngine {
 
   public applyTouchLookDelta(deltaX: number, deltaY: number): void {
     this.controller.applyTouchLookDelta(deltaX, deltaY);
+  }
+
+  public triggerPrimaryAction(): void {
+    if (!this.sessionPlaying) {
+      return;
+    }
+    this.modeManager.getActiveMode()?.onPrimaryAction?.(this.createModeContext());
+  }
+
+  public triggerPrimaryRelease(): void {
+    this.modeManager.getActiveMode()?.onPrimaryRelease?.(this.createModeContext());
+  }
+
+  public selectWeaponSlot(slot: number): void {
+    if (!this.sessionPlaying) {
+      return;
+    }
+    this.modeManager.getActiveMode()?.onWeaponSlot?.(slot, this.createModeContext());
   }
 
   public interactWithTargetedDoor(): void {

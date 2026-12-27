@@ -48,6 +48,7 @@ import {
   resolveOccludedShotgunBlast,
   SHOTGUN_MAX_DAMAGE_PER_SHOT,
   SHOTGUN_PELLET_DAMAGE,
+  TOUCH_AIM_ASSIST_MAX_ANGLE_DEG,
   WEAPON_SPECS,
   type WeaponHitQuery,
   type ZombieCombatTarget,
@@ -910,5 +911,92 @@ describe('Lot 3-fix — Balancing (2/3 PV), Weapon Damage, 2 Medkits, Visual Sig
     const threeUnlocked = { knife: true, pistol: true, shotgun: false, chainsaw: true };
     expect(getNextUnlockedWeapon('pistol', threeUnlocked, 1)).toBe('chainsaw');
     expect(getNextUnlockedWeapon('chainsaw', threeUnlocked, -1)).toBe('pistol');
+  });
+
+  it('applies soft touch aim-assist only when enabled and strictly respects occlusion (Lot M5)', () => {
+    const plan = createCombatTestPlan();
+    const bounds = computePlayableBounds(plan);
+    const itemsRoot = new THREE.Group();
+    const doorSystem = new DoorSystem(itemsRoot, null, plan, createDefaultGameConfig(), false, bounds);
+    const navGrid = new NavGrid(plan, bounds, doorSystem, { cellSize: 0.35 });
+    const occlusion: CombatOcclusionQuery = { navGrid, doorSystem, obstacleRoots: [itemsRoot] };
+
+    // Zombie in open garden at distance 10 m, slightly off-axis by ~3.5 degrees (inside 5 deg cone).
+    const zombieOpen: ZombieCombatTarget & { hp: number; state: ZombieAiState; speed: number } = {
+      id: 'z_open',
+      hp: 4,
+      alive: true,
+      state: 'chase',
+      x: 5.0,
+      y: 0,
+      z: 6.0,
+      speed: 0,
+      hitbox: { radius: 0.32, height: 1.72 },
+    };
+    const origin: Vec3 = { x: -5.0, y: 1.0, z: 6.0 };
+    const offAxisAngleRad = (3.5 * Math.PI) / 180;
+    const offAxisDir: Vec3 = {
+      x: Math.cos(offAxisAngleRad),
+      y: 0,
+      z: Math.sin(offAxisAngleRad),
+    };
+
+    expect(TOUCH_AIM_ASSIST_MAX_ANGLE_DEG).toBe(5);
+
+    const openTargets = makeMockHitQuery([zombieOpen]);
+
+    // 1. Desktop negative test: touchAimAssist: false -> same off-axis shot MISSES completely
+    const desktopShot = resolveOccludedHitscanShot(
+      origin,
+      offAxisDir,
+      35,
+      WEAPON_SPECS.pistol.damage,
+      occlusion,
+      openTargets,
+      { touchAimAssist: false }
+    );
+    expect(desktopShot.hitZombieId).toBeNull();
+    expect(zombieOpen.hp).toBe(4);
+
+    // 2. Mobile positive test: touchAimAssist: true -> hits unobstructed zombie with exact damage
+    const mobileShot = resolveOccludedHitscanShot(
+      origin,
+      offAxisDir,
+      35,
+      WEAPON_SPECS.pistol.damage,
+      occlusion,
+      openTargets,
+      { touchAimAssist: true }
+    );
+    expect(mobileShot.hitZombieId).toBe('z_open');
+    expect(mobileShot.blockedByObstacle).toBe(false);
+    expect(zombieOpen.hp).toBe(3);
+
+    // 3. Occlusion negative test: zombie inside cone behind closed door -> NOT hit
+    const zombieBehindDoor: ZombieCombatTarget & { hp: number; state: ZombieAiState; speed: number } = {
+      id: 'z_occluded',
+      hp: 4,
+      alive: true,
+      state: 'idle',
+      x: 1.5,
+      y: 0,
+      z: -2.0,
+      speed: 0,
+      hitbox: { radius: 0.32, height: 1.72 },
+    };
+    const occludedTargets = makeMockHitQuery([zombieBehindDoor]);
+    const occludedAimShot = resolveOccludedHitscanShot(
+      { x: -1.0, y: 1.0, z: -2.0 },
+      offAxisDir,
+      35,
+      WEAPON_SPECS.pistol.damage,
+      occlusion,
+      occludedTargets,
+      { touchAimAssist: true }
+    );
+    expect(occludedAimShot.hitZombieId).toBeNull();
+    expect(zombieBehindDoor.hp).toBe(4);
+
+    doorSystem.dispose();
   });
 });

@@ -111,6 +111,29 @@
     <button id="btn-touch-door" type="button" class="touch-door-btn hidden" aria-label="Ouvrir ou fermer la porte">
       Ouvrir
     </button>
+
+    <div id="touch-weapon-bar" class="touch-weapon-bar hidden" role="group" aria-label="Sélection rapide d'arme">
+      <button id="touch-weapon-knife" type="button" class="touch-weapon-btn active" data-slot="1" data-weapon="knife" aria-label="Arme 1 : Couteau" aria-pressed="true">
+        <span class="touch-weapon-key">1</span>
+        <span class="touch-weapon-name">Cout.</span>
+      </button>
+      <button id="touch-weapon-pistol" type="button" class="touch-weapon-btn locked" data-slot="2" data-weapon="pistol" aria-label="Arme 2 : Pistolet" aria-pressed="false" disabled>
+        <span class="touch-weapon-key">2</span>
+        <span class="touch-weapon-name">Pist.</span>
+      </button>
+      <button id="touch-weapon-shotgun" type="button" class="touch-weapon-btn locked" data-slot="3" data-weapon="shotgun" aria-label="Arme 3 : Fusil à pompe" aria-pressed="false" disabled>
+        <span class="touch-weapon-key">3</span>
+        <span class="touch-weapon-name">Pompe</span>
+      </button>
+      <button id="touch-weapon-chainsaw" type="button" class="touch-weapon-btn locked" data-slot="4" data-weapon="chainsaw" aria-label="Arme 4 : Tronçonneuse" aria-pressed="false" disabled>
+        <span class="touch-weapon-key">4</span>
+        <span class="touch-weapon-name">Tronç.</span>
+      </button>
+    </div>
+
+    <button id="btn-touch-fire" type="button" class="touch-fire-btn hidden" aria-label="Tirer ou frapper">
+      Frapper
+    </button>
   </div>
 
   <!-- Notification brève -->

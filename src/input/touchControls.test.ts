@@ -13,8 +13,10 @@ import {
 import {
   DEFAULT_JOYSTICK_DEADZONE,
   DEFAULT_JOYSTICK_MAX_RADIUS_PX,
+  TOUCH_AUTO_SPRINT_THRESHOLD,
   TouchControlState,
   computeJoystickVector,
+  shouldTouchAutoSprint,
   type JoystickVector,
 } from './touchControls.ts';
 import { ModeManager } from '../modes/ModeManager.ts';
@@ -189,8 +191,8 @@ describe('computeJoystickVector & TouchControlState', () => {
   });
 });
 
-describe('ModeManager mobile Zombie guardrail', () => {
-  it('blocks Zombie mode activation in touch mobile mode while allowing Visit mode', () => {
+describe('ModeManager mobile Zombie access & touch auto-sprint', () => {
+  it('allows both Visit and Zombie modes in touch mobile mode and on desktop', () => {
     const manager = new ModeManager();
     const visit = makeFakeMode('visit');
     const zombie = makeFakeMode('zombie');
@@ -199,22 +201,33 @@ describe('ModeManager mobile Zombie guardrail', () => {
 
     const ctx = {} as GameModeContext;
 
-    // Mobile touch mode: Zombie forbidden
+    // Mobile touch mode: both Visit and Zombie allowed (Lot M5)
     manager.setTouchMobileMode(true);
-    expect(manager.isModeAllowed('zombie')).toBe(false);
-    expect(manager.activate('zombie', ctx)).toBe(false);
-    expect(zombie.entered).toBe(0);
+    expect(manager.isTouchMobileMode()).toBe(true);
+    expect(manager.isModeAllowed('zombie')).toBe(true);
+    expect(manager.activate('zombie', ctx)).toBe(true);
+    expect(zombie.entered).toBe(1);
 
-    // Visit mode remains allowed
     expect(manager.isModeAllowed('visit')).toBe(true);
     expect(manager.activate('visit', ctx)).toBe(true);
     expect(visit.entered).toBe(1);
 
-    // Desktop mode: Zombie allowed again
+    // Desktop mode: still allowed
     manager.setTouchMobileMode(false);
+    expect(manager.isTouchMobileMode()).toBe(false);
     expect(manager.isModeAllowed('zombie')).toBe(true);
     expect(manager.activate('zombie', ctx)).toBe(true);
-    expect(zombie.entered).toBe(1);
+    expect(zombie.entered).toBe(2);
+  });
+
+  it('activates touch auto-sprint strictly above TOUCH_AUTO_SPRINT_THRESHOLD (0.85)', () => {
+    expect(TOUCH_AUTO_SPRINT_THRESHOLD).toBe(0.85);
+    expect(shouldTouchAutoSprint(0)).toBe(false);
+    expect(shouldTouchAutoSprint(0.5)).toBe(false);
+    expect(shouldTouchAutoSprint(0.85)).toBe(false);
+    expect(shouldTouchAutoSprint(0.86)).toBe(true);
+    expect(shouldTouchAutoSprint(1)).toBe(true);
+    expect(shouldTouchAutoSprint(Number.NaN)).toBe(false);
   });
 });
 
