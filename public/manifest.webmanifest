@@ -1,0 +1,19 @@
+{
+  "name": "Maison 3D — Visite & Survie",
+  "short_name": "Maison 3D",
+  "description": "Visite 3D interactive de votre maison à hauteur d'œil.",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0f172a",
+  "background_color": "#cfe4f7",
+  "start_url": "./",
+  "scope": "./",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

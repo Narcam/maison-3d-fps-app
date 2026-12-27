@@ -12,8 +12,22 @@ import {
   parsePlanFile,
   saveGameConfig,
 } from './data/planLoader.ts';
+import {
+  DriveApiError,
+  disconnectDrive,
+  fetchPlanFromDrive,
+  getDriveEnvConfig,
+  getValidDriveToken,
+  requestDriveAccessToken,
+  resolveDriveFolderId,
+} from './data/drivePlanLoader.ts';
+import { saveCachedPlan } from './data/planCache.ts';
 import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
+import {
+  STORAGE_MOBILE_ECO_KEY,
+  resolveInitialEcoMode,
+} from './engine/graphicsProfile.ts';
 import { SoundEngine } from './audio/SoundEngine.ts';
 import { HudManager } from './ui/HudManager.ts';
 import {
@@ -29,6 +43,15 @@ import {
   type ExportLanguage,
   type SceneExportSnapshot,
 } from './export/nanoBananaPrompt.ts';
+import {
+  isNativeShareAvailable,
+  shareNanoBananaExport,
+} from './export/nativeShare.ts';
+import {
+  isFullscreenSupported,
+  isTouchMobileDevice,
+} from './input/touchCapabilities.ts';
+import { TouchControls } from './input/touchControls.ts';
 
 ensureZodJitless();
 
@@ -140,6 +163,26 @@ function saveAdvancedFxEnabled(enabled: boolean): void {
   }
 }
 
+function loadSavedMobileEcoPreference(): boolean | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MOBILE_ECO_KEY);
+    if (raw === null) return null;
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveMobileEcoPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_MOBILE_ECO_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 function loadVisitLightingPreset(): LightingPresetId {
   try {
     const raw = window.localStorage.getItem(STORAGE_VISIT_LIGHTING_KEY);
@@ -165,12 +208,19 @@ async function bootstrap(): Promise<void> {
 
   let phase: AppPhase = 'welcome';
   let activeMode: GameModeId = 'visit';
+  const touchMobileMode = isTouchMobileDevice();
   const loadedConfig = await loadGameConfigResult();
   const gameConfig: GameConfig = loadedConfig.config;
   let scoresFromServer = loadedConfig.fromServer;
   gameConfig.highScores = resolveHighScores(gameConfig.highScores, scoresFromServer);
   let playerName = loadSavedPlayerName();
   let advancedFxEnabled = loadAdvancedFxEnabled();
+  const ecoResolution = resolveInitialEcoMode({
+    isTouchMobile: touchMobileMode,
+    savedPreference: loadSavedMobileEcoPreference(),
+    search: window.location.search,
+  });
+  let mobileEcoEnabled = ecoResolution.ecoMode;
   let visitLightingPreset = loadVisitLightingPreset();
   let exportAspect: ExportAspectPreset = '16:9';
   let exportLanguage: ExportLanguage = 'fr';
@@ -182,7 +232,76 @@ async function bootstrap(): Promise<void> {
   let exportDataUrl: string | null = null;
   const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
+  let touchControls: TouchControls | null = null;
   let saveTimeout: number | null = null;
+  let driveSyncBusy = false;
+  const driveEnv = getDriveEnvConfig();
+  const isProd = import.meta.env.PROD;
+  const driveConfigured = driveEnv.clientId.length > 0;
+
+  const refreshDriveUi = (): void => {
+    const hasToken = getValidDriveToken() !== null;
+    hud.setDriveUiState({
+      configured: driveConfigured,
+      connected: hasToken,
+      busy: driveSyncBusy,
+      isProd,
+    });
+  };
+
+  const syncPlanFromDrive = async (interactive: boolean): Promise<void> => {
+    if (!engine || driveSyncBusy) return;
+    if (!driveConfigured) {
+      if (interactive) {
+        hud.showError('Connexion Google Drive non configurée (VITE_GOOGLE_CLIENT_ID manquant).');
+      }
+      return;
+    }
+
+    const folderId = resolveDriveFolderId({ envFolderId: driveEnv.defaultFolderId });
+    if (!folderId) {
+      if (interactive) {
+        hud.showError('Dossier Google Drive non configuré (VITE_DRIVE_FOLDER_ID manquant ou invalide).');
+      }
+      return;
+    }
+
+    driveSyncBusy = true;
+    refreshDriveUi();
+    try {
+      let token = getValidDriveToken();
+      if (!token) {
+        if (!interactive) return;
+        token = await requestDriveAccessToken(driveEnv.clientId);
+      }
+
+      const fetched = await fetchPlanFromDrive({
+        accessToken: token.accessToken,
+        folderId,
+      });
+      const syncedAt = fetched.modifiedTime ?? new Date().toISOString();
+      saveCachedPlan(fetched.plan, {
+        source: 'drive',
+        driveModifiedTime: fetched.modifiedTime,
+      });
+      engine.loadPlan(fetched.plan, gameConfig.settings.defaultSpawn, false);
+      hud.setPlanStatus(fetched.plan.metadata.name, 'drive', undefined, syncedAt);
+      hud.showToast(`Plan synchronisé depuis Drive : ${fetched.plan.metadata.name}`);
+    } catch (err) {
+      if (err instanceof DriveApiError && err.requiresReauth) {
+        hud.showError(err.message);
+      } else if (interactive) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors de la synchronisation avec Google Drive.';
+        hud.showError(msg);
+      }
+    } finally {
+      driveSyncBusy = false;
+      refreshDriveUi();
+    }
+  };
 
   const rebuildExportPrompt = (): string => {
     if (!exportSnapshot) return '';
@@ -214,6 +333,7 @@ async function bootstrap(): Promise<void> {
     }
 
     phase = 'export';
+    touchControls?.setEnabled(false);
     if (fromPlaying) {
       engine.pauseForExport();
     }
@@ -264,23 +384,61 @@ async function bootstrap(): Promise<void> {
 
   const startModeSession = (mode: GameModeId, spawn: SpawnPreference): void => {
     if (!engine) return;
-    activeMode = mode;
+    const effectiveMode: GameModeId = touchMobileMode && mode === 'zombie' ? 'visit' : mode;
+    activeMode = effectiveMode;
     phase = 'playing';
     soundEngine.unlock();
     gameConfig.settings.defaultSpawn = spawn;
     scheduleConfigSave();
-    const pt = engine.startSession(mode, spawn);
-    hud.showPlaying(mode);
+    const pt = engine.startSession(effectiveMode, spawn);
+    touchControls?.setEnabled(true);
+    hud.showPlaying(effectiveMode);
     hud.showToast(
-      mode === 'zombie'
+      effectiveMode === 'zombie'
         ? `Bonne chance ${playerName} — 10 zombies rôdent !`
         : `Bienvenue ${playerName} — ${pt.label}`
     );
   };
 
+  const downloadCurrentExportPng = (): void => {
+    if (!exportSnapshot || !exportDataUrl) return;
+    const blob = dataUrlToBlob(exportDataUrl);
+    if (!blob) {
+      hud.showToast('Erreur lors de la préparation du fichier PNG.');
+      return;
+    }
+    const aspectSlug = exportAspect.replace(':', 'x');
+    const filename = `maison3d_capture_${exportSnapshot.mode}_${aspectSlug}_${formatExportTimestamp()}.png`;
+    triggerBlobDownload(blob, filename);
+  };
+
+  const handleTouchPause = (): void => {
+    if (!engine || phase !== 'playing') return;
+    phase = 'paused';
+    touchControls?.setEnabled(false);
+    engine.pauseSession();
+    hud.showPause(activeMode);
+  };
+
+  const handleTouchFullscreenToggle = (): void => {
+    if (!isFullscreenSupported()) return;
+    void (async () => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // Ignore fullscreen rejection (e.g. browser policy).
+      }
+    })();
+  };
+
   const hud = new HudManager({
     onStart: startModeSession,
     onRetryZombie: () => {
+      if (touchMobileMode) return;
       startModeSession('zombie', gameConfig.settings.defaultSpawn);
     },
     onResume: () => {
@@ -288,6 +446,7 @@ async function bootstrap(): Promise<void> {
       phase = 'playing';
       soundEngine.unlock();
       hud.showPlaying(activeMode);
+      touchControls?.setEnabled(true);
       engine.resumeSession();
     },
     onTeleportSpawn: (spawn: SpawnPreference) => {
@@ -324,6 +483,12 @@ async function bootstrap(): Promise<void> {
       soundEngine.unlock();
       soundEngine.toggleMusicMute();
       hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
+    },
+    onToggleMobileEco: () => {
+      mobileEcoEnabled = !mobileEcoEnabled;
+      saveMobileEcoPreference(mobileEcoEnabled);
+      engine?.setMobileEcoEnabled(mobileEcoEnabled);
+      hud.setMobileEcoState(mobileEcoEnabled);
     },
     onToggleAdvancedEffects: () => {
       advancedFxEnabled = !advancedFxEnabled;
@@ -377,16 +542,45 @@ async function bootstrap(): Promise<void> {
         }
       })();
     },
-    onDownloadExportPng: () => {
+    onShareExport: (text: string) => {
       if (!exportSnapshot || !exportDataUrl) return;
       const blob = dataUrlToBlob(exportDataUrl);
-      if (!blob) {
-        hud.showToast('Erreur lors de la préparation du fichier PNG.');
-        return;
-      }
       const aspectSlug = exportAspect.replace(':', 'x');
       const filename = `maison3d_capture_${exportSnapshot.mode}_${aspectSlug}_${formatExportTimestamp()}.png`;
-      triggerBlobDownload(blob, filename);
+      void shareNanoBananaExport({
+        pngBlob: blob,
+        filename,
+        promptText: text,
+        onFallback: async () => {
+          downloadCurrentExportPng();
+          const copied = await copyTextToClipboard(text);
+          hud.showToast(
+            copied
+              ? 'Partage indisponible : PNG téléchargé et prompt copié.'
+              : 'Partage indisponible : PNG téléchargé.'
+          );
+        },
+      });
+    },
+    onDownloadExportPng: () => {
+      downloadCurrentExportPng();
+    },
+    onTouchPause: () => {
+      handleTouchPause();
+    },
+    onTouchLightingCycle: () => {
+      if (phase !== 'playing' || activeMode !== 'visit') return;
+      applyVisitLightingPreset(getNextLightingPreset(visitLightingPreset), true);
+    },
+    onTouchExport: () => {
+      openExportModal(true);
+    },
+    onTouchFullscreenToggle: () => {
+      handleTouchFullscreenToggle();
+    },
+    onTouchDoorInteract: () => {
+      if (phase !== 'playing') return;
+      engine?.interactWithTargetedDoor();
     },
     onBackHome: () => {
       if (!engine) return;
@@ -394,6 +588,7 @@ async function bootstrap(): Promise<void> {
       activeMode = 'visit';
       exportSnapshot = null;
       exportDataUrl = null;
+      touchControls?.setEnabled(false);
       engine.stopSession();
       hud.setWelcomeScores(resolveHighScores(gameConfig.highScores, scoresFromServer));
       hud.showWelcome();
@@ -407,12 +602,19 @@ async function bootstrap(): Promise<void> {
           gameConfig.settings.defaultSpawn,
           loaded.source === 'demo'
         );
-        hud.setPlanStatus(loaded.plan.metadata.name, loaded.source, loaded.warning);
-        hud.showToast(
-          loaded.source === 'live'
-            ? 'Plan réel rechargé.'
-            : 'Plan de démonstration rechargé.'
+        hud.setPlanStatus(
+          loaded.plan.metadata.name,
+          loaded.source,
+          loaded.warning,
+          loaded.syncedAt
         );
+        const toastLabel =
+          loaded.source === 'live'
+            ? 'Plan local rechargé.'
+            : loaded.source === 'cache'
+              ? 'Plan chargé depuis le cache local.'
+              : 'Plan de démonstration rechargé.';
+        hud.showToast(toastLabel);
       })();
     },
     onImportPlanFile: (file: File) => {
@@ -421,7 +623,7 @@ async function bootstrap(): Promise<void> {
         try {
           const loaded = await parsePlanFile(file);
           engine.loadPlan(loaded.plan, gameConfig.settings.defaultSpawn, false);
-          hud.setPlanStatus(loaded.plan.metadata.name, loaded.source);
+          hud.setPlanStatus(loaded.plan.metadata.name, loaded.source, undefined, loaded.syncedAt);
           hud.showToast(`Plan importé : ${loaded.plan.metadata.name}`);
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Fichier invalide.';
@@ -429,19 +631,63 @@ async function bootstrap(): Promise<void> {
         }
       })();
     },
+    onDriveSync: () => {
+      void syncPlanFromDrive(true);
+    },
+    onDriveDisconnect: () => {
+      disconnectDrive();
+      refreshDriveUi();
+      hud.showToast('Déconnecté de Google Drive.');
+    },
   });
+
+  refreshDriveUi();
+
+  hud.setTouchMobileMode(touchMobileMode);
+  hud.setNativeShareAvailable(isNativeShareAvailable());
+  hud.setFullscreenActive(Boolean(document.fullscreenElement));
+  document.addEventListener('fullscreenchange', () => {
+    hud.setFullscreenActive(Boolean(document.fullscreenElement));
+  });
+
+  if (touchMobileMode) {
+    const joystickZone = document.getElementById('touch-joystick-zone');
+    const joystickBase = document.getElementById('touch-joystick-base');
+    const joystickKnob = document.getElementById('touch-joystick-knob');
+    const lookZone = document.getElementById('touch-look-zone');
+    if (joystickZone && joystickBase && joystickKnob && lookZone) {
+      touchControls = new TouchControls({
+        joystickZone,
+        joystickBase,
+        joystickKnob,
+        lookZone,
+        onMoveChange: (vector) => {
+          engine?.setTouchMoveInput(vector.x, vector.y);
+        },
+        onLookDelta: (deltaX, deltaY) => {
+          engine?.applyTouchLookDelta(deltaX, deltaY);
+        },
+      });
+    }
+  }
 
   hud.setPlayerName(playerName);
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
   hud.setAudioState(soundEngine.getVolume(), soundEngine.isMuted(), soundEngine.isMusicMuted());
   hud.setAdvancedEffectsState(advancedFxEnabled);
+  hud.setMobileEcoState(mobileEcoEnabled);
   hud.setLightingPreset(visitLightingPreset);
   hud.setWelcomeScores(gameConfig.highScores);
 
   try {
     const initialPlan = await loadInitialPlan();
-    hud.setPlanStatus(initialPlan.plan.metadata.name, initialPlan.source, initialPlan.warning);
+    hud.setPlanStatus(
+      initialPlan.plan.metadata.name,
+      initialPlan.source,
+      initialPlan.warning,
+      initialPlan.syncedAt
+    );
 
     engine = await CoreEngine.create(
       container,
@@ -453,12 +699,13 @@ async function bootstrap(): Promise<void> {
         onLockChange: (locked) => {
           if (phase === 'playing' && !locked) {
             phase = 'paused';
+            touchControls?.setEnabled(false);
             engine?.setSessionPaused(true);
             hud.showPause(activeMode);
           }
         },
         onDoorTargetChange: (target) => {
-          hud.setDoorPrompt(target ? target.promptText : null);
+          hud.setDoorTarget(target);
         },
         onZombieHudUpdate: (snapshot) => {
           hud.updateZombieHud(snapshot);
@@ -481,11 +728,13 @@ async function bootstrap(): Promise<void> {
         },
         onZombieDefeat: (snapshot) => {
           phase = 'defeated';
+          touchControls?.setEnabled(false);
           engine?.pauseForDefeat();
           hud.showDefeat(snapshot);
         },
         onZombieVictory: (snapshot) => {
           phase = 'victory';
+          touchControls?.setEnabled(false);
           engine?.pauseForVictory();
           void (async () => {
             const res = await persistHighScore(
@@ -506,7 +755,9 @@ async function bootstrap(): Promise<void> {
             hud.showVictory(snapshot, res.scores, res.isNewRecord, res.entry.id);
           })();
         },
-      }
+      },
+      touchMobileMode,
+      mobileEcoEnabled
     );
     engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);
@@ -515,6 +766,14 @@ async function bootstrap(): Promise<void> {
     engine.teleportToSpawn(gameConfig.settings.defaultSpawn);
     engine.startLoop();
     hud.setReady(true);
+
+    if (
+      driveConfigured &&
+      getValidDriveToken() !== null &&
+      resolveDriveFolderId({ envFolderId: driveEnv.defaultFolderId }) !== null
+    ) {
+      void syncPlanFromDrive(false);
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erreur d\'initialisation 3D ou physique.';
     hud.showFatalError(msg);
