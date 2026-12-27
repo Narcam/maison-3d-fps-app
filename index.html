@@ -2,11 +2,13 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://localhost:5176 http://localhost:5176 data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self';"
   />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <title>Maison 3D — Visite &amp; Survie</title>
 </head>
@@ -76,6 +78,39 @@
     <span id="hint-lighting" class="hidden"><strong>L</strong> : ambiance</span>
     <span><strong>P</strong> : photo IA</span>
     <span><strong>Échap</strong> : menu</span>
+  </div>
+
+  <!-- Contrôles tactiles multi-touch (affichés uniquement en mode mobile tactile) -->
+  <div id="touch-controls-layer" class="touch-controls-layer hidden" aria-label="Contrôles tactiles">
+    <div id="touch-joystick-zone" class="touch-joystick-zone" aria-label="Zone de déplacement">
+      <div id="touch-joystick-base" class="touch-joystick-base">
+        <div id="touch-joystick-knob" class="touch-joystick-knob"></div>
+      </div>
+    </div>
+    <div id="touch-look-zone" class="touch-look-zone" aria-label="Zone de caméra"></div>
+
+    <div id="touch-hud" class="touch-hud" role="toolbar" aria-label="Actions rapides">
+      <button id="btn-touch-lighting" type="button" class="touch-action-btn" aria-label="Changer l'ambiance lumineuse">
+        <span aria-hidden="true">☀</span>
+        <span>Ambiance</span>
+      </button>
+      <button id="btn-touch-export" type="button" class="touch-action-btn" aria-label="Prendre une photo IA">
+        <span aria-hidden="true">📷</span>
+        <span>Photo IA</span>
+      </button>
+      <button id="btn-touch-fullscreen" type="button" class="touch-action-btn" aria-label="Basculer en plein écran" aria-pressed="false">
+        <span aria-hidden="true">⛶</span>
+        <span id="btn-touch-fullscreen-label">Plein écran</span>
+      </button>
+      <button id="btn-touch-pause" type="button" class="touch-action-btn touch-action-btn-primary" aria-label="Ouvrir le menu Pause">
+        <span aria-hidden="true">⏸</span>
+        <span>Pause</span>
+      </button>
+    </div>
+
+    <button id="btn-touch-door" type="button" class="touch-door-btn hidden" aria-label="Ouvrir ou fermer la porte">
+      Ouvrir
+    </button>
   </div>
 
   <!-- Notification brève -->
@@ -158,7 +193,7 @@
         <div id="welcome-scores-list" class="scores-table-wrap"></div>
       </div>
 
-      <p class="controls-note">
+      <p id="welcome-controls-note" class="controls-note">
         Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> · Pause : <strong>Échap</strong>
       </p>
     </section>
@@ -177,7 +212,7 @@
 
       <div class="section">
         <label class="slider-row" for="sensitivity-slider">
-          <span>Sensibilité de la souris</span>
+          <span id="sensitivity-label">Sensibilité de la souris</span>
           <strong id="sensitivity-value">1,0</strong>
         </label>
         <input id="sensitivity-slider" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
@@ -300,6 +335,7 @@
       <div class="export-actions">
         <button id="btn-export-txt" type="button" class="btn btn-secondary">Télécharger .txt</button>
         <button id="btn-export-copy" type="button" class="btn btn-secondary">Copier le prompt</button>
+        <button id="btn-export-share" type="button" class="btn btn-secondary hidden">Partager</button>
         <button id="btn-export-png" type="button" class="btn btn-primary">Télécharger PNG HD</button>
       </div>
     </section>

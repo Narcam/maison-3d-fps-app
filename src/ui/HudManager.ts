@@ -18,6 +18,7 @@ import {
   type ExportLanguage,
   type SceneExportSnapshot,
 } from '../export/nanoBananaPrompt.ts';
+import { isFullscreenSupported } from '../input/touchCapabilities.ts';
 
 export interface HudCallbacks {
   onStart: (mode: GameModeId, spawn: SpawnPreference) => void;
@@ -39,7 +40,13 @@ export interface HudCallbacks {
   onRegenerateExportPrompt: () => void;
   onDownloadExportTxt: (text: string) => void;
   onCopyExportPrompt: (text: string) => void;
+  onShareExport?: (text: string) => void;
   onDownloadExportPng: () => void;
+  onTouchPause?: () => void;
+  onTouchLightingCycle?: () => void;
+  onTouchExport?: () => void;
+  onTouchFullscreenToggle?: () => void;
+  onTouchDoorInteract?: () => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -181,7 +188,18 @@ export class HudManager {
   private readonly btnRegeneratePrompt = getEl<HTMLButtonElement>('btn-regenerate-prompt');
   private readonly btnExportTxt = getEl<HTMLButtonElement>('btn-export-txt');
   private readonly btnExportCopy = getEl<HTMLButtonElement>('btn-export-copy');
+  private readonly btnExportShare = getEl<HTMLButtonElement>('btn-export-share');
   private readonly btnExportPng = getEl<HTMLButtonElement>('btn-export-png');
+  private readonly touchControlsLayer = getEl<HTMLElement>('touch-controls-layer');
+  private readonly btnTouchPause = getEl<HTMLButtonElement>('btn-touch-pause');
+  private readonly btnTouchLighting = getEl<HTMLButtonElement>('btn-touch-lighting');
+  private readonly btnTouchExport = getEl<HTMLButtonElement>('btn-touch-export');
+  private readonly btnTouchFullscreen = getEl<HTMLButtonElement>('btn-touch-fullscreen');
+  private readonly btnTouchFullscreenLabel = getEl<HTMLElement>('btn-touch-fullscreen-label');
+  private readonly btnTouchDoor = getEl<HTMLButtonElement>('btn-touch-door');
+  private readonly welcomeControlsNote = getEl<HTMLElement>('welcome-controls-note');
+  private readonly sensitivityLabel = getEl<HTMLElement>('sensitivity-label');
+  private readonly choiceGrid: HTMLElement | null;
   private readonly fatalOverlay = getEl<HTMLElement>('fatal-error');
   private readonly fatalMessage = getEl<HTMLElement>('fatal-message');
   private readonly btnFatalReload = getEl<HTMLButtonElement>('btn-fatal-reload');
@@ -190,6 +208,8 @@ export class HudManager {
   private selectedMode: GameModeId = 'visit';
   private selectedSpawn: SpawnPreference = 'interior';
   private ready = false;
+  private touchMobileMode = false;
+  private nativeShareAvailable = false;
   private toastTimer: number | null = null;
   private lightingToastTimer: number | null = null;
   private flashTimer: number | null = null;
@@ -197,6 +217,7 @@ export class HudManager {
   private copyFeedbackTimer: number | null = null;
 
   constructor(callbacks: HudCallbacks) {
+    this.choiceGrid = this.welcomeOverlay.querySelector<HTMLElement>('.choice-grid');
     this.lightingButtons = Array.from(
       this.pauseLightingSection.querySelectorAll<HTMLButtonElement>('button[data-lighting-preset]')
     );
@@ -257,7 +278,15 @@ export class HudManager {
     this.btnExportCopy.addEventListener('click', () => {
       callbacks.onCopyExportPrompt(this.exportPromptTextarea.value);
     });
+    this.btnExportShare.addEventListener('click', () => {
+      callbacks.onShareExport?.(this.exportPromptTextarea.value);
+    });
     this.btnExportPng.addEventListener('click', () => callbacks.onDownloadExportPng());
+    this.btnTouchPause.addEventListener('click', () => callbacks.onTouchPause?.());
+    this.btnTouchLighting.addEventListener('click', () => callbacks.onTouchLightingCycle?.());
+    this.btnTouchExport.addEventListener('click', () => callbacks.onTouchExport?.());
+    this.btnTouchFullscreen.addEventListener('click', () => callbacks.onTouchFullscreenToggle?.());
+    this.btnTouchDoor.addEventListener('click', () => callbacks.onTouchDoorInteract?.());
     this.btnDefeatRetry.addEventListener('click', () => callbacks.onRetryZombie());
     this.btnDefeatHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnVictoryRetry.addEventListener('click', () => callbacks.onRetryZombie());
@@ -315,10 +344,43 @@ export class HudManager {
     });
   }
 
+  public setTouchMobileMode(enabled: boolean): void {
+    this.touchMobileMode = enabled;
+    this.modeZombieBtn.classList.toggle('hidden', enabled);
+    this.modeZombieBtn.disabled = enabled;
+    this.choiceGrid?.classList.toggle('choice-grid-single', enabled);
+    this.btnToggleScores.classList.toggle('hidden', enabled);
+    if (enabled) {
+      this.welcomeScoresPanel.classList.add('hidden');
+      this.setSelectedMode('visit');
+      this.welcomeControlsNote.innerHTML =
+        'Déplacement : <strong>Joystick gauche</strong> · Caméra : <strong>Glisser à droite</strong> · Portes : bouton <strong>Ouvrir / Fermer</strong>';
+      this.sensitivityLabel.textContent = 'Sensibilité tactile';
+      const fsSupported = isFullscreenSupported();
+      this.btnTouchFullscreen.classList.toggle('hidden', !fsSupported);
+    } else {
+      this.welcomeControlsNote.innerHTML =
+        'Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> · Pause : <strong>Échap</strong>';
+      this.sensitivityLabel.textContent = 'Sensibilité de la souris';
+      this.touchControlsLayer.classList.add('hidden');
+    }
+  }
+
+  public setNativeShareAvailable(available: boolean): void {
+    this.nativeShareAvailable = available;
+    this.btnExportShare.classList.toggle('hidden', !available);
+  }
+
+  public setFullscreenActive(active: boolean): void {
+    this.btnTouchFullscreenLabel.textContent = active ? 'Quitter' : 'Plein écran';
+    this.btnTouchFullscreen.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
   public setSelectedMode(mode: GameModeId): void {
-    this.selectedMode = mode;
-    this.modeVisitBtn.classList.toggle('active', mode === 'visit');
-    this.modeZombieBtn.classList.toggle('active', mode === 'zombie');
+    const effectiveMode: GameModeId = this.touchMobileMode && mode === 'zombie' ? 'visit' : mode;
+    this.selectedMode = effectiveMode;
+    this.modeVisitBtn.classList.toggle('active', effectiveMode === 'visit');
+    this.modeZombieBtn.classList.toggle('active', effectiveMode === 'zombie');
     this.updateStartButtonLabel();
   }
 
@@ -400,10 +462,34 @@ export class HudManager {
     }, 1500);
   }
 
+  public setDoorTarget(
+    target: { label: string; isOpen: boolean; promptText: string } | null
+  ): void {
+    if (!target) {
+      this.doorPrompt.textContent = '';
+      this.doorPrompt.classList.add('hidden');
+      this.btnTouchDoor.classList.add('hidden');
+      return;
+    }
+    if (this.touchMobileMode) {
+      this.doorPrompt.textContent = '';
+      this.doorPrompt.classList.add('hidden');
+      const action = target.isOpen ? 'Fermer' : 'Ouvrir';
+      this.btnTouchDoor.textContent = `${action} · ${target.label}`;
+      this.btnTouchDoor.setAttribute('aria-label', `${action} ${target.label}`);
+      this.btnTouchDoor.classList.remove('hidden');
+      return;
+    }
+    this.btnTouchDoor.classList.add('hidden');
+    this.doorPrompt.textContent = target.promptText;
+    this.doorPrompt.classList.remove('hidden');
+  }
+
   public setDoorPrompt(text: string | null): void {
     if (!text) {
       this.doorPrompt.textContent = '';
       this.doorPrompt.classList.add('hidden');
+      this.btnTouchDoor.classList.add('hidden');
       return;
     }
     this.doorPrompt.textContent = text;
@@ -562,7 +648,8 @@ export class HudManager {
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.touchControlsLayer.classList.add('hidden');
+    this.setDoorTarget(null);
   }
 
   public showPlaying(mode: GameModeId): void {
@@ -573,7 +660,8 @@ export class HudManager {
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.remove('hidden');
-    this.inGameHint.classList.remove('hidden');
+    this.inGameHint.classList.toggle('hidden', this.touchMobileMode);
+    this.touchControlsLayer.classList.toggle('hidden', !this.touchMobileMode);
     this.hudPlayerName.classList.remove('hidden');
     const isZombie = mode === 'zombie';
     this.zombieHud.classList.toggle('hidden', !isZombie);
@@ -597,8 +685,9 @@ export class HudManager {
     this.crosshair.classList.add('hidden');
     this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showExportModal(
@@ -642,8 +731,9 @@ export class HudManager {
     this.crosshair.classList.add('hidden');
     this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public setExportCapture(dataUrl: string | null, aspect: ExportAspectPreset): void {
@@ -654,11 +744,13 @@ export class HudManager {
       this.exportPreviewImg.classList.remove('hidden');
       this.exportPreviewEmpty.classList.add('hidden');
       this.btnExportPng.disabled = false;
+      this.btnExportShare.disabled = !this.nativeShareAvailable;
     } else {
       this.exportPreviewImg.removeAttribute('src');
       this.exportPreviewImg.classList.add('hidden');
       this.exportPreviewEmpty.classList.remove('hidden');
       this.btnExportPng.disabled = true;
+      this.btnExportShare.disabled = true;
     }
   }
 
@@ -699,10 +791,11 @@ export class HudManager {
     this.hitmarker.classList.add('hidden');
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showVictory(
@@ -726,10 +819,11 @@ export class HudManager {
     this.hitmarker.classList.add('hidden');
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showToast(message: string): void {
@@ -757,8 +851,9 @@ export class HudManager {
     this.pauseOverlay.classList.add('hidden');
     this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 }

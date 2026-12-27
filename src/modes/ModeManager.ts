@@ -8,6 +8,19 @@ export class ModeManager {
   private readonly modes = new Map<GameModeId, IGameMode>();
   private activeMode: IGameMode | null = null;
   private playerName = 'Joueur';
+  private touchMobileMode = false;
+
+  public setTouchMobileMode(enabled: boolean): void {
+    this.touchMobileMode = enabled;
+  }
+
+  public isModeAllowed(id: GameModeId): boolean {
+    if (this.touchMobileMode && id === 'zombie') {
+      return false;
+    }
+    const mode = this.modes.get(id);
+    return Boolean(mode && mode.available);
+  }
 
   public setPlayerName(name: string): void {
     const trimmed = name.trim().slice(0, 24);
@@ -31,8 +44,11 @@ export class ModeManager {
   }
 
   public activate(id: GameModeId, ctx: GameModeContext): boolean {
+    if (!this.isModeAllowed(id)) {
+      return false;
+    }
     const next = this.modes.get(id);
-    if (!next || !next.available) {
+    if (!next) {
       return false;
     }
     if (this.activeMode) {

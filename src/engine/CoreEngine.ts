@@ -90,7 +90,8 @@ export class CoreEngine {
     gameConfig: GameConfig,
     isDemoPlan: boolean,
     soundEngine: SoundEngine,
-    callbacks: CoreEngineCallbacks
+    callbacks: CoreEngineCallbacks,
+    touchMode: boolean
   ) {
     this.container = container;
     this.activePlan = initialPlan;
@@ -151,6 +152,7 @@ export class CoreEngine {
     );
 
     this.modeManager = new ModeManager();
+    this.modeManager.setTouchMobileMode(touchMode);
     this.zombieMode = new ZombieMode();
     this.modeManager.register(new VisitMode());
     this.modeManager.register(this.zombieMode);
@@ -213,6 +215,7 @@ export class CoreEngine {
         this.soundEngine.playFootstep(sprinting);
       },
     });
+    this.controller.setTouchMode(touchMode);
 
     window.addEventListener('resize', this.handleResize);
   }
@@ -250,7 +253,7 @@ export class CoreEngine {
   }
 
   private emitDoorTarget(): void {
-    if (!this.controller.isPointerLocked()) {
+    if (!this.controller.isControlReady()) {
       this.clearDoorTarget();
       return;
     }
@@ -283,7 +286,8 @@ export class CoreEngine {
     gameConfig: GameConfig,
     isDemoPlan: boolean,
     soundEngine: SoundEngine,
-    callbacks: CoreEngineCallbacks = {}
+    callbacks: CoreEngineCallbacks = {},
+    touchMode = false
   ): Promise<CoreEngine> {
     const physics = await PhysicsWorld.create();
     return new CoreEngine(
@@ -293,7 +297,8 @@ export class CoreEngine {
       gameConfig,
       isDemoPlan,
       soundEngine,
-      callbacks
+      callbacks,
+      touchMode
     );
   }
 
@@ -328,18 +333,51 @@ export class CoreEngine {
   }
 
   public startSession(modeId: GameModeId, spawnPreference: SpawnPreference): SafeSpawnPoint {
+    const effectiveMode: GameModeId = this.modeManager.isModeAllowed(modeId) ? modeId : 'visit';
     this.soundEngine.unlock();
     this.doorSystem.resetAllDoors();
     this.clearDoorTarget();
     const spawn = this.teleportToSpawn(spawnPreference);
     this.sessionPlaying = true;
-    this.modeManager.activate(modeId, this.createModeContext());
-    if (modeId === 'visit' && this.world.getLightingPreset() !== this.visitLightingPreset) {
+    this.modeManager.activate(effectiveMode, this.createModeContext());
+    if (effectiveMode === 'visit' && this.world.getLightingPreset() !== this.visitLightingPreset) {
       this.world.applyLightingPreset(this.visitLightingPreset);
     }
     this.controller.setActive(true);
     this.controller.requestPointerLock();
     return spawn;
+  }
+
+  public pauseSession(): void {
+    this.sessionPlaying = false;
+    this.modeManager.getActiveMode()?.onPauseChange?.(true, this.createModeContext());
+    this.controller.setActive(false);
+    this.controller.exitPointerLock();
+    this.clearDoorTarget();
+  }
+
+  public setTouchMoveInput(right: number, forward: number): void {
+    this.controller.setTouchMoveInput(right, forward);
+  }
+
+  public applyTouchLookDelta(deltaX: number, deltaY: number): void {
+    this.controller.applyTouchLookDelta(deltaX, deltaY);
+  }
+
+  public interactWithTargetedDoor(): void {
+    if (!this.sessionPlaying) {
+      return;
+    }
+    const mode = this.modeManager.getActiveMode();
+    if (mode?.tryManualPickup?.(this.createModeContext())) {
+      this.emitDoorTarget();
+      return;
+    }
+    const state = this.doorSystem.interactWithTarget(this.camera);
+    if (state) {
+      this.soundEngine.playDoorSound(state.type, state.isOpen);
+      this.emitDoorTarget();
+    }
   }
 
   public resumeSession(): void {

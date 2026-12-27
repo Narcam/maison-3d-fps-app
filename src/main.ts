@@ -29,6 +29,15 @@ import {
   type ExportLanguage,
   type SceneExportSnapshot,
 } from './export/nanoBananaPrompt.ts';
+import {
+  isNativeShareAvailable,
+  shareNanoBananaExport,
+} from './export/nativeShare.ts';
+import {
+  isFullscreenSupported,
+  isTouchMobileDevice,
+} from './input/touchCapabilities.ts';
+import { TouchControls } from './input/touchControls.ts';
 
 ensureZodJitless();
 
@@ -165,6 +174,7 @@ async function bootstrap(): Promise<void> {
 
   let phase: AppPhase = 'welcome';
   let activeMode: GameModeId = 'visit';
+  const touchMobileMode = isTouchMobileDevice();
   const loadedConfig = await loadGameConfigResult();
   const gameConfig: GameConfig = loadedConfig.config;
   let scoresFromServer = loadedConfig.fromServer;
@@ -182,6 +192,7 @@ async function bootstrap(): Promise<void> {
   let exportDataUrl: string | null = null;
   const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
+  let touchControls: TouchControls | null = null;
   let saveTimeout: number | null = null;
 
   const rebuildExportPrompt = (): string => {
@@ -214,6 +225,7 @@ async function bootstrap(): Promise<void> {
     }
 
     phase = 'export';
+    touchControls?.setEnabled(false);
     if (fromPlaying) {
       engine.pauseForExport();
     }
@@ -264,23 +276,61 @@ async function bootstrap(): Promise<void> {
 
   const startModeSession = (mode: GameModeId, spawn: SpawnPreference): void => {
     if (!engine) return;
-    activeMode = mode;
+    const effectiveMode: GameModeId = touchMobileMode && mode === 'zombie' ? 'visit' : mode;
+    activeMode = effectiveMode;
     phase = 'playing';
     soundEngine.unlock();
     gameConfig.settings.defaultSpawn = spawn;
     scheduleConfigSave();
-    const pt = engine.startSession(mode, spawn);
-    hud.showPlaying(mode);
+    const pt = engine.startSession(effectiveMode, spawn);
+    touchControls?.setEnabled(true);
+    hud.showPlaying(effectiveMode);
     hud.showToast(
-      mode === 'zombie'
+      effectiveMode === 'zombie'
         ? `Bonne chance ${playerName} — 10 zombies rôdent !`
         : `Bienvenue ${playerName} — ${pt.label}`
     );
   };
 
+  const downloadCurrentExportPng = (): void => {
+    if (!exportSnapshot || !exportDataUrl) return;
+    const blob = dataUrlToBlob(exportDataUrl);
+    if (!blob) {
+      hud.showToast('Erreur lors de la préparation du fichier PNG.');
+      return;
+    }
+    const aspectSlug = exportAspect.replace(':', 'x');
+    const filename = `maison3d_capture_${exportSnapshot.mode}_${aspectSlug}_${formatExportTimestamp()}.png`;
+    triggerBlobDownload(blob, filename);
+  };
+
+  const handleTouchPause = (): void => {
+    if (!engine || phase !== 'playing') return;
+    phase = 'paused';
+    touchControls?.setEnabled(false);
+    engine.pauseSession();
+    hud.showPause(activeMode);
+  };
+
+  const handleTouchFullscreenToggle = (): void => {
+    if (!isFullscreenSupported()) return;
+    void (async () => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // Ignore fullscreen rejection (e.g. browser policy).
+      }
+    })();
+  };
+
   const hud = new HudManager({
     onStart: startModeSession,
     onRetryZombie: () => {
+      if (touchMobileMode) return;
       startModeSession('zombie', gameConfig.settings.defaultSpawn);
     },
     onResume: () => {
@@ -288,6 +338,7 @@ async function bootstrap(): Promise<void> {
       phase = 'playing';
       soundEngine.unlock();
       hud.showPlaying(activeMode);
+      touchControls?.setEnabled(true);
       engine.resumeSession();
     },
     onTeleportSpawn: (spawn: SpawnPreference) => {
@@ -377,16 +428,45 @@ async function bootstrap(): Promise<void> {
         }
       })();
     },
-    onDownloadExportPng: () => {
+    onShareExport: (text: string) => {
       if (!exportSnapshot || !exportDataUrl) return;
       const blob = dataUrlToBlob(exportDataUrl);
-      if (!blob) {
-        hud.showToast('Erreur lors de la préparation du fichier PNG.');
-        return;
-      }
       const aspectSlug = exportAspect.replace(':', 'x');
       const filename = `maison3d_capture_${exportSnapshot.mode}_${aspectSlug}_${formatExportTimestamp()}.png`;
-      triggerBlobDownload(blob, filename);
+      void shareNanoBananaExport({
+        pngBlob: blob,
+        filename,
+        promptText: text,
+        onFallback: async () => {
+          downloadCurrentExportPng();
+          const copied = await copyTextToClipboard(text);
+          hud.showToast(
+            copied
+              ? 'Partage indisponible : PNG téléchargé et prompt copié.'
+              : 'Partage indisponible : PNG téléchargé.'
+          );
+        },
+      });
+    },
+    onDownloadExportPng: () => {
+      downloadCurrentExportPng();
+    },
+    onTouchPause: () => {
+      handleTouchPause();
+    },
+    onTouchLightingCycle: () => {
+      if (phase !== 'playing' || activeMode !== 'visit') return;
+      applyVisitLightingPreset(getNextLightingPreset(visitLightingPreset), true);
+    },
+    onTouchExport: () => {
+      openExportModal(true);
+    },
+    onTouchFullscreenToggle: () => {
+      handleTouchFullscreenToggle();
+    },
+    onTouchDoorInteract: () => {
+      if (phase !== 'playing') return;
+      engine?.interactWithTargetedDoor();
     },
     onBackHome: () => {
       if (!engine) return;
@@ -394,6 +474,7 @@ async function bootstrap(): Promise<void> {
       activeMode = 'visit';
       exportSnapshot = null;
       exportDataUrl = null;
+      touchControls?.setEnabled(false);
       engine.stopSession();
       hud.setWelcomeScores(resolveHighScores(gameConfig.highScores, scoresFromServer));
       hud.showWelcome();
@@ -431,6 +512,34 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  hud.setTouchMobileMode(touchMobileMode);
+  hud.setNativeShareAvailable(isNativeShareAvailable());
+  hud.setFullscreenActive(Boolean(document.fullscreenElement));
+  document.addEventListener('fullscreenchange', () => {
+    hud.setFullscreenActive(Boolean(document.fullscreenElement));
+  });
+
+  if (touchMobileMode) {
+    const joystickZone = document.getElementById('touch-joystick-zone');
+    const joystickBase = document.getElementById('touch-joystick-base');
+    const joystickKnob = document.getElementById('touch-joystick-knob');
+    const lookZone = document.getElementById('touch-look-zone');
+    if (joystickZone && joystickBase && joystickKnob && lookZone) {
+      touchControls = new TouchControls({
+        joystickZone,
+        joystickBase,
+        joystickKnob,
+        lookZone,
+        onMoveChange: (vector) => {
+          engine?.setTouchMoveInput(vector.x, vector.y);
+        },
+        onLookDelta: (deltaX, deltaY) => {
+          engine?.applyTouchLookDelta(deltaX, deltaY);
+        },
+      });
+    }
+  }
+
   hud.setPlayerName(playerName);
   hud.setSelectedSpawn(gameConfig.settings.defaultSpawn);
   hud.setSensitivity(gameConfig.settings.mouseSensitivity);
@@ -453,12 +562,13 @@ async function bootstrap(): Promise<void> {
         onLockChange: (locked) => {
           if (phase === 'playing' && !locked) {
             phase = 'paused';
+            touchControls?.setEnabled(false);
             engine?.setSessionPaused(true);
             hud.showPause(activeMode);
           }
         },
         onDoorTargetChange: (target) => {
-          hud.setDoorPrompt(target ? target.promptText : null);
+          hud.setDoorTarget(target);
         },
         onZombieHudUpdate: (snapshot) => {
           hud.updateZombieHud(snapshot);
@@ -481,11 +591,13 @@ async function bootstrap(): Promise<void> {
         },
         onZombieDefeat: (snapshot) => {
           phase = 'defeated';
+          touchControls?.setEnabled(false);
           engine?.pauseForDefeat();
           hud.showDefeat(snapshot);
         },
         onZombieVictory: (snapshot) => {
           phase = 'victory';
+          touchControls?.setEnabled(false);
           engine?.pauseForVictory();
           void (async () => {
             const res = await persistHighScore(
@@ -506,7 +618,8 @@ async function bootstrap(): Promise<void> {
             hud.showVictory(snapshot, res.scores, res.isNewRecord, res.entry.id);
           })();
         },
-      }
+      },
+      touchMobileMode
     );
     engine.setPlayerName(playerName);
     engine.setMouseSensitivity(gameConfig.settings.mouseSensitivity);
