@@ -210,7 +210,7 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetConfig> = 
       color: 0xeef3f8,
       intensity: 0.20,
     },
-    environmentintensity: 0.28,
+    environmentIntensity: 0.24,
     nightLightsFactor: 0,
     fog: {
       color: 0x96a1ad,
