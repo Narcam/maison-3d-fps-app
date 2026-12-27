@@ -30,10 +30,12 @@ export interface RecordScoreResult {
   isNewRecord: boolean;
 }
 
-function readLocalScores(): HighScoreEntry[] {
+export function readLocalHighScores(storage?: Storage): HighScoreEntry[] {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return [];
-    const raw = window.localStorage.getItem(STORAGE_SCORES_KEY);
+    const store =
+      storage ?? (typeof window !== 'undefined' && window.localStorage ? window.localStorage : null);
+    if (!store) return [];
+    const raw = store.getItem(STORAGE_SCORES_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -48,13 +50,23 @@ function readLocalScores(): HighScoreEntry[] {
   }
 }
 
-function writeLocalScores(scores: readonly HighScoreEntry[]): void {
+export function writeLocalHighScores(scores: readonly HighScoreEntry[], storage?: Storage): void {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(STORAGE_SCORES_KEY, JSON.stringify(scores));
+    const store =
+      storage ?? (typeof window !== 'undefined' && window.localStorage ? window.localStorage : null);
+    if (!store) return;
+    store.setItem(STORAGE_SCORES_KEY, JSON.stringify(scores));
   } catch {
     // Ignore storage quota or sandbox errors.
   }
+}
+
+function readLocalScores(): HighScoreEntry[] {
+  return readLocalHighScores();
+}
+
+function writeLocalScores(scores: readonly HighScoreEntry[]): void {
+  writeLocalHighScores(scores);
 }
 
 function compareScores(a: HighScoreEntry, b: HighScoreEntry): number {

@@ -20,7 +20,10 @@ import {
   getValidDriveToken,
   requestDriveAccessToken,
   resolveDriveFolderId,
+  resolveDriveScoresFileId,
+  resolveRequiredDriveScope,
 } from './data/drivePlanLoader.ts';
+import { DriveScoreSync } from './data/driveScoreSync.ts';
 import { saveCachedPlan } from './data/planCache.ts';
 import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
@@ -235,18 +238,85 @@ async function bootstrap(): Promise<void> {
   let touchControls: TouchControls | null = null;
   let saveTimeout: number | null = null;
   let driveSyncBusy = false;
+  let scoreSyncBusy = false;
+  let lastScoresSyncStatus: 'local' | 'synced' | 'error' = 'local';
+  let lastScoresSyncMessage: string | undefined;
   const driveEnv = getDriveEnvConfig();
   const isProd = import.meta.env.PROD;
   const driveConfigured = driveEnv.clientId.length > 0;
+  const scoresFileId = resolveDriveScoresFileId({ envFileId: driveEnv.scoresFileId });
+  const requiredDriveScope = resolveRequiredDriveScope(scoresFileId);
+  const scoresDriveConfigured = driveConfigured && scoresFileId !== null;
+
+  const getScopedDriveToken = () =>
+    getValidDriveToken(Date.now(), undefined, requiredDriveScope);
+
+  const driveScoreSync =
+    scoresDriveConfigured && scoresFileId
+      ? new DriveScoreSync({
+          fileId: scoresFileId,
+          requiredScope: requiredDriveScope,
+          onExternalUpdate: (scores) => {
+            gameConfig.highScores = scores;
+            hud.setWelcomeScores(scores);
+            if (phase === 'victory') {
+              hud.updateVictoryScores(scores);
+            }
+          },
+        })
+      : null;
+
+  const refreshScoresSyncUi = (): void => {
+    const hasToken = getScopedDriveToken() !== null;
+    hud.setScoresSyncState({
+      configured: scoresDriveConfigured,
+      connected: hasToken,
+      status: scoreSyncBusy ? 'syncing' : hasToken ? lastScoresSyncStatus : 'local',
+      message: hasToken ? lastScoresSyncMessage : undefined,
+    });
+  };
 
   const refreshDriveUi = (): void => {
-    const hasToken = getValidDriveToken() !== null;
+    const hasToken = getScopedDriveToken() !== null;
     hud.setDriveUiState({
       configured: driveConfigured,
       connected: hasToken,
       busy: driveSyncBusy,
       isProd,
     });
+    refreshScoresSyncUi();
+  };
+
+  const pullSharedScoresFromDrive = async (showToastOnError = false): Promise<void> => {
+    if (!driveScoreSync || scoreSyncBusy) return;
+    if (!getScopedDriveToken()) {
+      refreshScoresSyncUi();
+      return;
+    }
+
+    scoreSyncBusy = true;
+    refreshScoresSyncUi();
+    try {
+      const pulled = await driveScoreSync.pullSharedScores(gameConfig.highScores);
+      if (pulled.synced) {
+        gameConfig.highScores = pulled.scores;
+        lastScoresSyncStatus = 'synced';
+        lastScoresSyncMessage = undefined;
+        hud.setWelcomeScores(pulled.scores);
+        if (phase === 'victory') {
+          hud.updateVictoryScores(pulled.scores);
+        }
+      } else {
+        lastScoresSyncStatus = 'error';
+        lastScoresSyncMessage = pulled.errorMessage;
+        if (showToastOnError && pulled.errorMessage) {
+          hud.showToast(pulled.errorMessage);
+        }
+      }
+    } finally {
+      scoreSyncBusy = false;
+      refreshScoresSyncUi();
+    }
   };
 
   const syncPlanFromDrive = async (interactive: boolean): Promise<void> => {
@@ -269,10 +339,12 @@ async function bootstrap(): Promise<void> {
     driveSyncBusy = true;
     refreshDriveUi();
     try {
-      let token = getValidDriveToken();
+      let token = getScopedDriveToken();
       if (!token) {
         if (!interactive) return;
-        token = await requestDriveAccessToken(driveEnv.clientId);
+        token = await requestDriveAccessToken(driveEnv.clientId, {
+          scope: requiredDriveScope,
+        });
       }
 
       const fetched = await fetchPlanFromDrive({
@@ -287,6 +359,7 @@ async function bootstrap(): Promise<void> {
       engine.loadPlan(fetched.plan, gameConfig.settings.defaultSpawn, false);
       hud.setPlanStatus(fetched.plan.metadata.name, 'drive', undefined, syncedAt);
       hud.showToast(`Plan synchronisé depuis Drive : ${fetched.plan.metadata.name}`);
+      void pullSharedScoresFromDrive(false);
     } catch (err) {
       if (err instanceof DriveApiError && err.requiresReauth) {
         hud.showError(err.message);
@@ -648,8 +721,20 @@ async function bootstrap(): Promise<void> {
     },
     onDriveDisconnect: () => {
       disconnectDrive();
+      lastScoresSyncStatus = 'local';
+      lastScoresSyncMessage = undefined;
       refreshDriveUi();
       hud.showToast('Déconnecté de Google Drive.');
+    },
+    onOpenScores: () => {
+      if (driveScoreSync && getScopedDriveToken()) {
+        void pullSharedScoresFromDrive(false);
+      } else {
+        refreshScoresSyncUi();
+      }
+    },
+    onRefreshScores: () => {
+      void pullSharedScoresFromDrive(true);
     },
   });
 
@@ -771,6 +856,26 @@ async function bootstrap(): Promise<void> {
             }
             hud.setWelcomeScores(res.scores);
             hud.showVictory(snapshot, res.scores, res.isNewRecord, res.entry.id);
+
+            if (driveScoreSync && getScopedDriveToken()) {
+              scoreSyncBusy = true;
+              refreshScoresSyncUi();
+              const pushed = await driveScoreSync.pushMergedScore(res.entry, res.scores);
+              scoreSyncBusy = false;
+              if (pushed.pushed) {
+                gameConfig.highScores = pushed.scores;
+                lastScoresSyncStatus = 'synced';
+                lastScoresSyncMessage = undefined;
+                hud.setWelcomeScores(pushed.scores);
+                hud.updateVictoryScores(pushed.scores, res.entry.id);
+              } else {
+                lastScoresSyncStatus = 'error';
+                lastScoresSyncMessage = pushed.errorMessage;
+              }
+              refreshScoresSyncUi();
+            } else {
+              driveScoreSync?.broadcastScores(res.scores);
+            }
           })();
         },
       },
@@ -787,7 +892,7 @@ async function bootstrap(): Promise<void> {
 
     if (
       driveConfigured &&
-      getValidDriveToken() !== null &&
+      getScopedDriveToken() !== null &&
       resolveDriveFolderId({ envFolderId: driveEnv.defaultFolderId }) !== null
     ) {
       void syncPlanFromDrive(false);

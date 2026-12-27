@@ -8,6 +8,7 @@ import type {
   SpawnPreference,
 } from '../contracts/gameConfigSchema.ts';
 import { filterHighScoresByPlatform } from '../data/scoreStore.ts';
+import type { ScoreSyncState } from '../data/driveScoreSync.ts';
 import type { PlanSourceKind } from '../data/planLoader.ts';
 import type { GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
 import type { WeaponHudState, WeaponId } from '../combat/WeaponSystem.ts';
@@ -61,6 +62,8 @@ export interface HudCallbacks {
   onImportPlanFile: (file: File) => void;
   onDriveSync?: () => void;
   onDriveDisconnect?: () => void;
+  onOpenScores?: () => void;
+  onRefreshScores?: () => void;
 }
 
 function getEl<T extends HTMLElement>(id: string): T {
@@ -153,6 +156,8 @@ export class HudManager {
   private readonly victoryScoresList = getEl<HTMLElement>('victory-scores-list');
   private readonly victoryScoresTabDesktop = getEl<HTMLButtonElement>('victory-scores-tab-desktop');
   private readonly victoryScoresTabMobile = getEl<HTMLButtonElement>('victory-scores-tab-mobile');
+  private readonly victoryScoresSyncBadge = getEl<HTMLElement>('victory-scores-sync-badge');
+  private readonly victoryScoresSyncHint = getEl<HTMLElement>('victory-scores-sync-hint');
   private readonly btnVictoryRetry = getEl<HTMLButtonElement>('btn-victory-retry');
   private readonly btnVictoryHome = getEl<HTMLButtonElement>('btn-victory-home');
   private readonly btnToggleScores = getEl<HTMLButtonElement>('btn-toggle-scores');
@@ -160,6 +165,9 @@ export class HudManager {
   private readonly welcomeScoresList = getEl<HTMLElement>('welcome-scores-list');
   private readonly welcomeScoresTabDesktop = getEl<HTMLButtonElement>('welcome-scores-tab-desktop');
   private readonly welcomeScoresTabMobile = getEl<HTMLButtonElement>('welcome-scores-tab-mobile');
+  private readonly welcomeScoresSyncBadge = getEl<HTMLElement>('welcome-scores-sync-badge');
+  private readonly welcomeScoresSyncHint = getEl<HTMLElement>('welcome-scores-sync-hint');
+  private readonly btnRefreshScores = getEl<HTMLButtonElement>('btn-refresh-scores');
   private readonly toast = getEl<HTMLElement>('toast');
   private readonly lightingToast = getEl<HTMLElement>('lighting-toast');
   private readonly lightingToastSwatch = getEl<HTMLElement>('lighting-toast-swatch');
@@ -378,6 +386,12 @@ export class HudManager {
     this.btnToggleScores.addEventListener('click', () => {
       const hidden = this.welcomeScoresPanel.classList.toggle('hidden');
       this.btnToggleScores.textContent = hidden ? 'Meilleurs scores' : 'Masquer les scores';
+      if (!hidden) {
+        callbacks.onOpenScores?.();
+      }
+    });
+    this.btnRefreshScores.addEventListener('click', () => {
+      callbacks.onRefreshScores?.();
     });
     this.welcomeScoresTabDesktop.addEventListener('click', () => this.setScorePlatformTab('desktop'));
     this.welcomeScoresTabMobile.addEventListener('click', () => this.setScorePlatformTab('mobile'));
@@ -760,6 +774,62 @@ export class HudManager {
       undefined,
       this.activeScorePlatform
     );
+  }
+
+  public updateVictoryScores(scores: readonly HighScoreEntry[], highlightId?: string): void {
+    this.victoryScoresCache = scores;
+    if (highlightId !== undefined) {
+      this.victoryHighlightId = highlightId;
+    }
+    this.renderScoresInto(
+      this.victoryScoresList,
+      scores,
+      this.victoryHighlightId,
+      this.activeScorePlatform
+    );
+  }
+
+  public setScoresSyncState(state: ScoreSyncState): void {
+    const badges = [this.welcomeScoresSyncBadge, this.victoryScoresSyncBadge];
+    const hints = [this.welcomeScoresSyncHint, this.victoryScoresSyncHint];
+
+    let badgeText = 'Classement local';
+    let badgeClass = 'scores-sync-badge is-local';
+    let hintText = '';
+
+    if (state.configured && state.connected) {
+      if (state.status === 'syncing') {
+        badgeText = 'Synchronisation Drive…';
+        badgeClass = 'scores-sync-badge is-syncing';
+      } else if (state.status === 'error') {
+        badgeText = 'Classement local';
+        badgeClass = 'scores-sync-badge is-local';
+        hintText = state.message ?? 'Synchronisation Drive indisponible.';
+      } else {
+        badgeText = 'Classement partagé Google Drive';
+        badgeClass = 'scores-sync-badge is-drive';
+        if (state.message) {
+          hintText = state.message;
+        }
+      }
+      this.btnRefreshScores.classList.remove('hidden');
+      this.btnRefreshScores.disabled = state.status === 'syncing';
+    } else {
+      this.btnRefreshScores.classList.add('hidden');
+      this.btnRefreshScores.disabled = false;
+      if (state.configured) {
+        hintText = 'Connectez-vous à Google Drive sur l’accueil pour partager votre score.';
+      }
+    }
+
+    for (const badge of badges) {
+      badge.textContent = badgeText;
+      badge.className = badgeClass;
+    }
+    for (const hint of hints) {
+      hint.textContent = hintText;
+      hint.classList.toggle('hidden', hintText.length === 0);
+    }
   }
 
   public triggerDamageFlash(): void {
