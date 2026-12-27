@@ -1191,8 +1191,9 @@ body.touch-mobile .lighting-toast {
   height: 58vh;
   max-width: 340px;
   max-height: 360px;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
+  z-index: 15;
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
@@ -1204,6 +1205,8 @@ body.touch-mobile .lighting-toast {
   width: 112px;
   height: 112px;
   border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
   background: rgba(15, 23, 42, 0.24);
   border: 2px solid rgba(255, 255, 255, 0.45);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
@@ -1236,7 +1239,8 @@ body.touch-mobile .lighting-toast {
   top: 0;
   right: 0;
   bottom: 0;
-  left: 46vw;
+  left: 0;
+  z-index: 10;
   pointer-events: auto;
   touch-action: none;
 }
