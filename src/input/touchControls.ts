@@ -219,7 +219,6 @@ function safeSetPointerCapture(el: HTMLElement, pointerId: number): void {
 }
 
 export class TouchControls {
-  private readonly joystickZone: HTMLElement;
   private readonly joystickBase: HTMLElement;
   private readonly joystickKnob: HTMLElement;
   private readonly lookZone: HTMLElement;
@@ -239,7 +238,7 @@ export class TouchControls {
     const centerX = rect.left + rect.width * 0.5;
     const centerY = rect.top + rect.height * 0.5;
     if (this.state.handleMovePointerDown(ev.pointerId, ev.clientX, ev.clientY, centerX, centerY)) {
-      safeSetPointerCapture(this.joystickZone, ev.pointerId);
+      safeSetPointerCapture(this.joystickBase, ev.pointerId);
       this.joystickBase.classList.add('is-active');
     }
   };
@@ -291,7 +290,6 @@ export class TouchControls {
   };
 
   constructor(options: TouchControlsOptions) {
-    this.joystickZone = options.joystickZone;
     this.joystickBase = options.joystickBase;
     this.joystickKnob = options.joystickKnob;
     this.lookZone = options.lookZone;
@@ -306,11 +304,11 @@ export class TouchControls {
       onLookDelta: options.onLookDelta,
     });
 
-    this.joystickZone.addEventListener('pointerdown', this.handleMoveDown);
-    this.joystickZone.addEventListener('pointermove', this.handleMoveMove);
-    this.joystickZone.addEventListener('pointerup', this.handleMoveEnd);
-    this.joystickZone.addEventListener('pointercancel', this.handleMoveEnd);
-    this.joystickZone.addEventListener('lostpointercapture', this.handleMoveEnd);
+    this.joystickBase.addEventListener('pointerdown', this.handleMoveDown);
+    this.joystickBase.addEventListener('pointermove', this.handleMoveMove);
+    this.joystickBase.addEventListener('pointerup', this.handleMoveEnd);
+    this.joystickBase.addEventListener('pointercancel', this.handleMoveEnd);
+    this.joystickBase.addEventListener('lostpointercapture', this.handleMoveEnd);
 
     this.lookZone.addEventListener('pointerdown', this.handleLookDown);
     this.lookZone.addEventListener('pointermove', this.handleLookMove);
@@ -330,11 +328,11 @@ export class TouchControls {
   }
 
   public dispose(): void {
-    this.joystickZone.removeEventListener('pointerdown', this.handleMoveDown);
-    this.joystickZone.removeEventListener('pointermove', this.handleMoveMove);
-    this.joystickZone.removeEventListener('pointerup', this.handleMoveEnd);
-    this.joystickZone.removeEventListener('pointercancel', this.handleMoveEnd);
-    this.joystickZone.removeEventListener('lostpointercapture', this.handleMoveEnd);
+    this.joystickBase.removeEventListener('pointerdown', this.handleMoveDown);
+    this.joystickBase.removeEventListener('pointermove', this.handleMoveMove);
+    this.joystickBase.removeEventListener('pointerup', this.handleMoveEnd);
+    this.joystickBase.removeEventListener('pointercancel', this.handleMoveEnd);
+    this.joystickBase.removeEventListener('lostpointercapture', this.handleMoveEnd);
 
     this.lookZone.removeEventListener('pointerdown', this.handleLookDown);
     this.lookZone.removeEventListener('pointermove', this.handleLookMove);
