@@ -13,6 +13,7 @@ import {
 const MAX_DELTA_S = 0.05;
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
 const BASE_MOUSE_RAD_PER_PX = 0.0022;
+const BASE_TOUCH_RAD_PER_PX = 0.0045;
 const WALK_SPEED_MPS = 3.4;
 const SPRINT_SPEED_MPS = 5.6;
 const JUMP_VELOCITY_MPS = 6.2;
@@ -62,6 +63,9 @@ export class FpsController {
   private sensitivity = 1.0;
   private active = false;
   private pointerLocked = false;
+  private touchMode = false;
+  private touchMoveRight = 0;
+  private touchMoveForward = 0;
   private moving = false;
   private sprinting = false;
   private lastWheelTimeMs = 0;
@@ -178,10 +182,53 @@ export class FpsController {
     this.sensitivity = THREE.MathUtils.clamp(value, 0.1, 4.0);
   }
 
+  public setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    if (!enabled) {
+      this.touchMoveRight = 0;
+      this.touchMoveForward = 0;
+    }
+  }
+
+  public isControlReady(): boolean {
+    return this.active && (this.touchMode || this.pointerLocked);
+  }
+
+  public setTouchMoveInput(right: number, forward: number): void {
+    const mag = Math.hypot(right, forward);
+    if (!Number.isFinite(mag) || mag === 0) {
+      this.touchMoveRight = 0;
+      this.touchMoveForward = 0;
+      return;
+    }
+    const scale = mag > 1 ? 1 / mag : 1;
+    this.touchMoveRight = right * scale;
+    this.touchMoveForward = forward * scale;
+  }
+
+  public applyTouchLookDelta(deltaX: number, deltaY: number): void {
+    if (!this.active || !this.touchMode) {
+      return;
+    }
+    if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
+      return;
+    }
+    const scale = BASE_TOUCH_RAD_PER_PX * this.sensitivity;
+    this.yaw -= deltaX * scale;
+    this.pitch = THREE.MathUtils.clamp(
+      this.pitch - deltaY * scale,
+      -MAX_PITCH_RAD,
+      MAX_PITCH_RAD
+    );
+    this.applyCameraRotation();
+  }
+
   public setActive(active: boolean): void {
     this.active = active;
     if (!active) {
       this.keysDown.clear();
+      this.touchMoveRight = 0;
+      this.touchMoveForward = 0;
       this.verticalVelocity = 0;
       this.moving = false;
       this.sprinting = false;
@@ -198,6 +245,9 @@ export class FpsController {
   }
 
   public requestPointerLock(): void {
+    if (this.touchMode) {
+      return;
+    }
     if (document.pointerLockElement !== this.domElement) {
       const result = this.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
       if (result && typeof result.catch === 'function') {
@@ -209,6 +259,9 @@ export class FpsController {
   }
 
   public exitPointerLock(): void {
+    if (this.touchMode) {
+      return;
+    }
     if (document.pointerLockElement === this.domElement) {
       document.exitPointerLock();
     }
@@ -232,7 +285,7 @@ export class FpsController {
 
   public update(rawDt: number, physics: PhysicsWorld): void {
     const dt = Math.min(Math.max(rawDt, 0), MAX_DELTA_S);
-    if (!this.active || !this.pointerLocked || dt === 0) {
+    if (!this.active || (!this.pointerLocked && !this.touchMode) || dt === 0) {
       return;
     }
 
@@ -250,9 +303,17 @@ export class FpsController {
     this.moveDir.addScaledVector(this.forwardVec, forwardInput);
     this.moveDir.addScaledVector(this.rightVec, rightInput);
 
-    const isMoving = this.moveDir.lengthSq() > 0;
+    let isMoving = this.moveDir.lengthSq() > 0;
     if (isMoving) {
       this.moveDir.normalize();
+    } else if (this.touchMode) {
+      const touchMag = Math.hypot(this.touchMoveRight, this.touchMoveForward);
+      if (touchMag > 0) {
+        const clampedMag = Math.min(1, touchMag);
+        this.moveDir.addScaledVector(this.forwardVec, (this.touchMoveForward / touchMag) * clampedMag);
+        this.moveDir.addScaledVector(this.rightVec, (this.touchMoveRight / touchMag) * clampedMag);
+        isMoving = true;
+      }
     }
 
     const isSprinting = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');

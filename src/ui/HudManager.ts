@@ -18,6 +18,7 @@ import {
   type ExportLanguage,
   type SceneExportSnapshot,
 } from '../export/nanoBananaPrompt.ts';
+import { isFullscreenSupported } from '../input/touchCapabilities.ts';
 
 export interface HudCallbacks {
   onStart: (mode: GameModeId, spawn: SpawnPreference) => void;
@@ -29,6 +30,7 @@ export interface HudCallbacks {
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
+  onToggleMobileEco: () => void;
   onToggleAdvancedEffects: () => void;
   onLightingPresetChange: (preset: LightingPresetId) => void;
   onOpenExport: () => void;
@@ -39,10 +41,18 @@ export interface HudCallbacks {
   onRegenerateExportPrompt: () => void;
   onDownloadExportTxt: (text: string) => void;
   onCopyExportPrompt: (text: string) => void;
+  onShareExport?: (text: string) => void;
   onDownloadExportPng: () => void;
+  onTouchPause?: () => void;
+  onTouchLightingCycle?: () => void;
+  onTouchExport?: () => void;
+  onTouchFullscreenToggle?: () => void;
+  onTouchDoorInteract?: () => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
+  onDriveSync?: () => void;
+  onDriveDisconnect?: () => void;
 }
 
 function getEl<T extends HTMLElement>(id: string): T {
@@ -144,10 +154,14 @@ export class HudManager {
   private readonly lightingToastLabel = getEl<HTMLElement>('lighting-toast-label');
   private readonly planStatusBadge = getEl<HTMLElement>('plan-status-badge');
   private readonly planNameLabel = getEl<HTMLElement>('plan-name-label');
+  private readonly planSyncMeta = getEl<HTMLElement>('plan-sync-meta');
+  private readonly driveConfigHint = getEl<HTMLElement>('drive-config-hint');
   private readonly welcomeError = getEl<HTMLElement>('welcome-error');
   private readonly modeVisitBtn = getEl<HTMLButtonElement>('mode-visit-btn');
   private readonly modeZombieBtn = getEl<HTMLButtonElement>('mode-zombie-btn');
   private readonly btnStart = getEl<HTMLButtonElement>('btn-start');
+  private readonly btnDriveSync = getEl<HTMLButtonElement>('btn-drive-sync');
+  private readonly btnDriveDisconnect = getEl<HTMLButtonElement>('btn-drive-disconnect');
   private readonly btnReloadPlan = getEl<HTMLButtonElement>('btn-reload-plan');
   private readonly btnImportPlan = getEl<HTMLButtonElement>('btn-import-plan');
   private readonly planFileInput = getEl<HTMLInputElement>('plan-file-input');
@@ -159,6 +173,8 @@ export class HudManager {
   private readonly volumeValue = getEl<HTMLElement>('volume-value');
   private readonly btnToggleMute = getEl<HTMLButtonElement>('btn-toggle-mute');
   private readonly btnToggleMusicMute = getEl<HTMLButtonElement>('btn-toggle-music-mute');
+  private readonly btnToggleEco = getEl<HTMLButtonElement>('btn-toggle-eco');
+  private readonly ecoProfileHint = getEl<HTMLElement>('eco-profile-hint');
   private readonly btnToggleFx = getEl<HTMLButtonElement>('btn-toggle-fx');
   private readonly pauseLightingSection = getEl<HTMLElement>('pause-lighting-section');
   private readonly pauseTeleportSection = getEl<HTMLElement>('pause-teleport-section');
@@ -181,7 +197,18 @@ export class HudManager {
   private readonly btnRegeneratePrompt = getEl<HTMLButtonElement>('btn-regenerate-prompt');
   private readonly btnExportTxt = getEl<HTMLButtonElement>('btn-export-txt');
   private readonly btnExportCopy = getEl<HTMLButtonElement>('btn-export-copy');
+  private readonly btnExportShare = getEl<HTMLButtonElement>('btn-export-share');
   private readonly btnExportPng = getEl<HTMLButtonElement>('btn-export-png');
+  private readonly touchControlsLayer = getEl<HTMLElement>('touch-controls-layer');
+  private readonly btnTouchPause = getEl<HTMLButtonElement>('btn-touch-pause');
+  private readonly btnTouchLighting = getEl<HTMLButtonElement>('btn-touch-lighting');
+  private readonly btnTouchExport = getEl<HTMLButtonElement>('btn-touch-export');
+  private readonly btnTouchFullscreen = getEl<HTMLButtonElement>('btn-touch-fullscreen');
+  private readonly btnTouchFullscreenLabel = getEl<HTMLElement>('btn-touch-fullscreen-label');
+  private readonly btnTouchDoor = getEl<HTMLButtonElement>('btn-touch-door');
+  private readonly welcomeControlsNote = getEl<HTMLElement>('welcome-controls-note');
+  private readonly sensitivityLabel = getEl<HTMLElement>('sensitivity-label');
+  private readonly choiceGrid: HTMLElement | null;
   private readonly fatalOverlay = getEl<HTMLElement>('fatal-error');
   private readonly fatalMessage = getEl<HTMLElement>('fatal-message');
   private readonly btnFatalReload = getEl<HTMLButtonElement>('btn-fatal-reload');
@@ -190,6 +217,10 @@ export class HudManager {
   private selectedMode: GameModeId = 'visit';
   private selectedSpawn: SpawnPreference = 'interior';
   private ready = false;
+  private touchMobileMode = false;
+  private mobileEcoEnabled = false;
+  private advancedEffectsPreference = true;
+  private nativeShareAvailable = false;
   private toastTimer: number | null = null;
   private lightingToastTimer: number | null = null;
   private flashTimer: number | null = null;
@@ -197,6 +228,7 @@ export class HudManager {
   private copyFeedbackTimer: number | null = null;
 
   constructor(callbacks: HudCallbacks) {
+    this.choiceGrid = this.welcomeOverlay.querySelector<HTMLElement>('.choice-grid');
     this.lightingButtons = Array.from(
       this.pauseLightingSection.querySelectorAll<HTMLButtonElement>('button[data-lighting-preset]')
     );
@@ -257,7 +289,15 @@ export class HudManager {
     this.btnExportCopy.addEventListener('click', () => {
       callbacks.onCopyExportPrompt(this.exportPromptTextarea.value);
     });
+    this.btnExportShare.addEventListener('click', () => {
+      callbacks.onShareExport?.(this.exportPromptTextarea.value);
+    });
     this.btnExportPng.addEventListener('click', () => callbacks.onDownloadExportPng());
+    this.btnTouchPause.addEventListener('click', () => callbacks.onTouchPause?.());
+    this.btnTouchLighting.addEventListener('click', () => callbacks.onTouchLightingCycle?.());
+    this.btnTouchExport.addEventListener('click', () => callbacks.onTouchExport?.());
+    this.btnTouchFullscreen.addEventListener('click', () => callbacks.onTouchFullscreenToggle?.());
+    this.btnTouchDoor.addEventListener('click', () => callbacks.onTouchDoorInteract?.());
     this.btnDefeatRetry.addEventListener('click', () => callbacks.onRetryZombie());
     this.btnDefeatHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnVictoryRetry.addEventListener('click', () => callbacks.onRetryZombie());
@@ -266,6 +306,8 @@ export class HudManager {
       const hidden = this.welcomeScoresPanel.classList.toggle('hidden');
       this.btnToggleScores.textContent = hidden ? 'Meilleurs scores' : 'Masquer les scores';
     });
+    this.btnDriveSync.addEventListener('click', () => callbacks.onDriveSync?.());
+    this.btnDriveDisconnect.addEventListener('click', () => callbacks.onDriveDisconnect?.());
     this.btnReloadPlan.addEventListener('click', () => callbacks.onReloadPlan());
     this.btnImportPlan.addEventListener('click', () => this.planFileInput.click());
 
@@ -306,7 +348,14 @@ export class HudManager {
       callbacks.onToggleMusicMute();
     });
 
+    this.btnToggleEco.addEventListener('click', () => {
+      callbacks.onToggleMobileEco();
+    });
+
     this.btnToggleFx.addEventListener('click', () => {
+      if (this.mobileEcoEnabled) {
+        return;
+      }
       callbacks.onToggleAdvancedEffects();
     });
 
@@ -315,10 +364,44 @@ export class HudManager {
     });
   }
 
+  public setTouchMobileMode(enabled: boolean): void {
+    this.touchMobileMode = enabled;
+    document.body.classList.toggle('touch-mobile', enabled);
+    this.modeZombieBtn.classList.toggle('hidden', enabled);
+    this.modeZombieBtn.disabled = enabled;
+    this.choiceGrid?.classList.toggle('choice-grid-single', enabled);
+    this.btnToggleScores.classList.toggle('hidden', enabled);
+    if (enabled) {
+      this.welcomeScoresPanel.classList.add('hidden');
+      this.setSelectedMode('visit');
+      this.welcomeControlsNote.innerHTML =
+        'Déplacement : <strong>Joystick gauche</strong> · Caméra : <strong>Glisser à droite</strong> · Portes : bouton <strong>Ouvrir / Fermer</strong>';
+      this.sensitivityLabel.textContent = 'Sensibilité tactile';
+      const fsSupported = isFullscreenSupported();
+      this.btnTouchFullscreen.classList.toggle('hidden', !fsSupported);
+    } else {
+      this.welcomeControlsNote.innerHTML =
+        'Déplacement : <strong>ZQSD</strong> ou flèches · Courir : <strong>Shift</strong> · Sauter : <strong>Espace</strong> · Ouvrir : <strong>E</strong> · Pause : <strong>Échap</strong>';
+      this.sensitivityLabel.textContent = 'Sensibilité de la souris';
+      this.touchControlsLayer.classList.add('hidden');
+    }
+  }
+
+  public setNativeShareAvailable(available: boolean): void {
+    this.nativeShareAvailable = available;
+    this.btnExportShare.classList.toggle('hidden', !available);
+  }
+
+  public setFullscreenActive(active: boolean): void {
+    this.btnTouchFullscreenLabel.textContent = active ? 'Quitter' : 'Plein écran';
+    this.btnTouchFullscreen.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
   public setSelectedMode(mode: GameModeId): void {
-    this.selectedMode = mode;
-    this.modeVisitBtn.classList.toggle('active', mode === 'visit');
-    this.modeZombieBtn.classList.toggle('active', mode === 'zombie');
+    const effectiveMode: GameModeId = this.touchMobileMode && mode === 'zombie' ? 'visit' : mode;
+    this.selectedMode = effectiveMode;
+    this.modeVisitBtn.classList.toggle('active', effectiveMode === 'visit');
+    this.modeZombieBtn.classList.toggle('active', effectiveMode === 'zombie');
     this.updateStartButtonLabel();
   }
 
@@ -357,8 +440,30 @@ export class HudManager {
     this.btnToggleMusicMute.textContent = musicMuted ? 'Musique OFF' : 'Musique ON';
   }
 
+  private syncGraphicsControls(): void {
+    this.btnToggleEco.textContent = this.mobileEcoEnabled ? 'Activé' : 'Désactivé';
+    this.btnToggleEco.setAttribute('aria-pressed', this.mobileEcoEnabled ? 'true' : 'false');
+    this.ecoProfileHint.classList.toggle('hidden', !this.mobileEcoEnabled);
+
+    if (this.mobileEcoEnabled) {
+      this.btnToggleFx.textContent = 'Auto OFF (Éco)';
+      this.btnToggleFx.disabled = true;
+      this.btnToggleFx.setAttribute('aria-disabled', 'true');
+    } else {
+      this.btnToggleFx.textContent = this.advancedEffectsPreference ? 'Activés' : 'Désactivés';
+      this.btnToggleFx.disabled = false;
+      this.btnToggleFx.removeAttribute('aria-disabled');
+    }
+  }
+
+  public setMobileEcoState(enabled: boolean): void {
+    this.mobileEcoEnabled = enabled;
+    this.syncGraphicsControls();
+  }
+
   public setAdvancedEffectsState(enabled: boolean): void {
-    this.btnToggleFx.textContent = enabled ? 'Activés' : 'Désactivés';
+    this.advancedEffectsPreference = enabled;
+    this.syncGraphicsControls();
   }
 
   public setLightingPreset(preset: LightingPresetId): void {
@@ -400,10 +505,34 @@ export class HudManager {
     }, 1500);
   }
 
+  public setDoorTarget(
+    target: { label: string; isOpen: boolean; promptText: string } | null
+  ): void {
+    if (!target) {
+      this.doorPrompt.textContent = '';
+      this.doorPrompt.classList.add('hidden');
+      this.btnTouchDoor.classList.add('hidden');
+      return;
+    }
+    if (this.touchMobileMode) {
+      this.doorPrompt.textContent = '';
+      this.doorPrompt.classList.add('hidden');
+      const action = target.isOpen ? 'Fermer' : 'Ouvrir';
+      this.btnTouchDoor.textContent = `${action} · ${target.label}`;
+      this.btnTouchDoor.setAttribute('aria-label', `${action} ${target.label}`);
+      this.btnTouchDoor.classList.remove('hidden');
+      return;
+    }
+    this.btnTouchDoor.classList.add('hidden');
+    this.doorPrompt.textContent = target.promptText;
+    this.doorPrompt.classList.remove('hidden');
+  }
+
   public setDoorPrompt(text: string | null): void {
     if (!text) {
       this.doorPrompt.textContent = '';
       this.doorPrompt.classList.add('hidden');
+      this.btnTouchDoor.classList.add('hidden');
       return;
     }
     this.doorPrompt.textContent = text;
@@ -515,17 +644,49 @@ export class HudManager {
     }, 240);
   }
 
-  public setPlanStatus(planName: string, source: PlanSourceKind, warning?: string): void {
+  public setPlanStatus(
+    planName: string,
+    source: PlanSourceKind,
+    warning?: string,
+    syncedAt?: string
+  ): void {
     this.planNameLabel.textContent = planName;
     if (source === 'live') {
-      this.planStatusBadge.textContent = 'Plan réel chargé';
+      this.planStatusBadge.textContent = 'Plan local';
       this.planStatusBadge.className = 'badge badge-live';
+    } else if (source === 'drive') {
+      this.planStatusBadge.textContent = 'Google Drive';
+      this.planStatusBadge.className = 'badge badge-drive';
+    } else if (source === 'cache') {
+      this.planStatusBadge.textContent = 'Cache local';
+      this.planStatusBadge.className = 'badge badge-cache';
     } else if (source === 'file') {
-      this.planStatusBadge.textContent = 'Fichier importé';
+      this.planStatusBadge.textContent = 'Import manuel';
       this.planStatusBadge.className = 'badge badge-file';
     } else {
-      this.planStatusBadge.textContent = 'Plan de démonstration';
+      this.planStatusBadge.textContent = 'Plan démo';
       this.planStatusBadge.className = 'badge badge-demo';
+    }
+
+    if (syncedAt) {
+      const parsedDate = new Date(syncedAt);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        const formatted = parsedDate.toLocaleString('fr-FR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        this.planSyncMeta.textContent = `Synchronisé le ${formatted}`;
+        this.planSyncMeta.classList.remove('hidden');
+      } else {
+        this.planSyncMeta.textContent = '';
+        this.planSyncMeta.classList.add('hidden');
+      }
+    } else {
+      this.planSyncMeta.textContent = '';
+      this.planSyncMeta.classList.add('hidden');
     }
 
     if (warning) {
@@ -535,6 +696,38 @@ export class HudManager {
       this.welcomeError.textContent = '';
       this.welcomeError.classList.add('hidden');
     }
+  }
+
+  public setDriveUiState(state: {
+    configured: boolean;
+    connected: boolean;
+    busy?: boolean;
+    isProd: boolean;
+  }): void {
+    const busy = Boolean(state.busy);
+    this.btnReloadPlan.classList.toggle('hidden', state.isProd);
+
+    if (!state.configured) {
+      this.btnDriveSync.classList.add('hidden');
+      this.btnDriveDisconnect.classList.add('hidden');
+      this.driveConfigHint.textContent =
+        'Google Drive non configuré (import manuel ou plan local disponible).';
+      this.driveConfigHint.classList.remove('hidden');
+      return;
+    }
+
+    this.driveConfigHint.textContent = '';
+    this.driveConfigHint.classList.add('hidden');
+    this.btnDriveSync.classList.remove('hidden');
+    this.btnDriveSync.disabled = busy;
+    if (busy) {
+      this.btnDriveSync.textContent = 'Synchronisation…';
+    } else {
+      this.btnDriveSync.textContent = state.connected
+        ? 'Synchroniser Drive'
+        : 'Connexion Google Drive';
+    }
+    this.btnDriveDisconnect.classList.toggle('hidden', !state.connected || busy);
   }
 
   public setReady(ready: boolean): void {
@@ -562,7 +755,8 @@ export class HudManager {
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.touchControlsLayer.classList.add('hidden');
+    this.setDoorTarget(null);
   }
 
   public showPlaying(mode: GameModeId): void {
@@ -573,8 +767,9 @@ export class HudManager {
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.remove('hidden');
-    this.inGameHint.classList.remove('hidden');
-    this.hudPlayerName.classList.remove('hidden');
+    this.inGameHint.classList.toggle('hidden', this.touchMobileMode);
+    this.touchControlsLayer.classList.toggle('hidden', !this.touchMobileMode);
+    this.hudPlayerName.classList.toggle('hidden', this.touchMobileMode);
     const isZombie = mode === 'zombie';
     this.zombieHud.classList.toggle('hidden', !isZombie);
     this.weaponBar.classList.toggle('hidden', !isZombie);
@@ -597,8 +792,9 @@ export class HudManager {
     this.crosshair.classList.add('hidden');
     this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showExportModal(
@@ -642,8 +838,9 @@ export class HudManager {
     this.crosshair.classList.add('hidden');
     this.hitmarker.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public setExportCapture(dataUrl: string | null, aspect: ExportAspectPreset): void {
@@ -654,11 +851,13 @@ export class HudManager {
       this.exportPreviewImg.classList.remove('hidden');
       this.exportPreviewEmpty.classList.add('hidden');
       this.btnExportPng.disabled = false;
+      this.btnExportShare.disabled = !this.nativeShareAvailable;
     } else {
       this.exportPreviewImg.removeAttribute('src');
       this.exportPreviewImg.classList.add('hidden');
       this.exportPreviewEmpty.classList.remove('hidden');
       this.btnExportPng.disabled = true;
+      this.btnExportShare.disabled = true;
     }
   }
 
@@ -699,10 +898,11 @@ export class HudManager {
     this.hitmarker.classList.add('hidden');
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showVictory(
@@ -726,10 +926,11 @@ export class HudManager {
     this.hitmarker.classList.add('hidden');
     this.weaponBar.classList.add('hidden');
     this.inGameHint.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
     this.damageFlash.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 
   public showToast(message: string): void {
@@ -757,8 +958,9 @@ export class HudManager {
     this.pauseOverlay.classList.add('hidden');
     this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
+    this.touchControlsLayer.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');
-    this.setDoorPrompt(null);
+    this.setDoorTarget(null);
   }
 }

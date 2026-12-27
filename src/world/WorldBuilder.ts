@@ -21,6 +21,11 @@ import {
   type LightingPresetId,
 } from './lightingPresets.ts';
 import { SkyDome } from './SkyDome.ts';
+import {
+  ECO_LIGHT_UPDATE_MOVE_THRESHOLD_SQ,
+  selectActivePointLightIndices,
+  type PointLightCandidate,
+} from '../engine/graphicsProfile.ts';
 
 export interface BuiltWorld {
   scene: THREE.Scene;
@@ -38,6 +43,9 @@ export interface BuiltWorld {
   applyNightLighting: () => void;
   applyLightingPreset: (id: LightingPresetId) => void;
   getLightingPreset: () => LightingPresetId;
+  setShadowMapSize: (size: number) => void;
+  setNightLightBudget: (maxCount: number | null, playerPos?: THREE.Vector3) => void;
+  updateNightLightsForPlayer: (playerPos: THREE.Vector3, force?: boolean) => void;
   updateSkyPosition: (cameraPos: THREE.Vector3) => void;
   update: (dt: number) => void;
   dispose: () => void;
@@ -387,12 +395,111 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
   const { group: nightLightsGroup, entries: nightLights } = buildNightLights(plan);
   scene.add(nightLightsGroup);
 
-  function applyNightLights(factor: number): void {
-    const f = Math.min(1, Math.max(0, factor));
-    for (const entry of nightLights) {
-      entry.light.intensity = entry.baseIntensity * f;
-      entry.light.visible = f > 0.001;
+  const nightLightCoords: PointLightCandidate[] = nightLights.map((entry) => ({
+    x: entry.light.position.x,
+    y: entry.light.position.y,
+    z: entry.light.position.z,
+  }));
+  const nightLightActiveMask: boolean[] = new Array<boolean>(nightLights.length).fill(true);
+  let maxNightPointLights: number | null = null;
+  let currentNightLightsFactor = 0;
+  let lastLightUpdateX = Number.NaN;
+  let lastLightUpdateY = Number.NaN;
+  let lastLightUpdateZ = Number.NaN;
+  const fallbackLightRef = { x: center.x, y: center.y, z: center.z };
+
+  function setShadowMapSize(size: number): void {
+    if (sunLight.shadow.mapSize.width === size && sunLight.shadow.mapSize.height === size) {
+      return;
     }
+    sunLight.shadow.mapSize.width = size;
+    sunLight.shadow.mapSize.height = size;
+    if (sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    }
+    sunLight.shadow.needsUpdate = true;
+  }
+
+  function applyNightLights(factor: number, playerPos?: THREE.Vector3): void {
+    const f = Math.min(1, Math.max(0, factor));
+    currentNightLightsFactor = f;
+    if (f <= 0.001) {
+      for (const entry of nightLights) {
+        entry.light.intensity = 0;
+        entry.light.visible = false;
+      }
+      return;
+    }
+
+    if (maxNightPointLights === null) {
+      for (const entry of nightLights) {
+        entry.light.intensity = entry.baseIntensity * f;
+        entry.light.visible = true;
+      }
+      return;
+    }
+
+    let refX = fallbackLightRef.x;
+    let refY = fallbackLightRef.y;
+    let refZ = fallbackLightRef.z;
+    if (playerPos) {
+      refX = playerPos.x;
+      refY = playerPos.y;
+      refZ = playerPos.z;
+      lastLightUpdateX = refX;
+      lastLightUpdateY = refY;
+      lastLightUpdateZ = refZ;
+    } else if (Number.isFinite(lastLightUpdateX)) {
+      refX = lastLightUpdateX;
+      refY = lastLightUpdateY;
+      refZ = lastLightUpdateZ;
+    }
+    fallbackLightRef.x = refX;
+    fallbackLightRef.y = refY;
+    fallbackLightRef.z = refZ;
+
+    selectActivePointLightIndices(
+      nightLightCoords,
+      fallbackLightRef,
+      maxNightPointLights,
+      nightLightActiveMask
+    );
+
+    for (let i = 0; i < nightLights.length; i++) {
+      const entry = nightLights[i];
+      if (!entry) continue;
+      if (nightLightActiveMask[i]) {
+        entry.light.intensity = entry.baseIntensity * f;
+        entry.light.visible = true;
+      } else {
+        entry.light.intensity = 0;
+        entry.light.visible = false;
+      }
+    }
+  }
+
+  function updateNightLightsForPlayer(playerPos: THREE.Vector3, force = false): void {
+    if (maxNightPointLights === null || currentNightLightsFactor <= 0.001) {
+      return;
+    }
+    if (!force && Number.isFinite(lastLightUpdateX)) {
+      const dx = playerPos.x - lastLightUpdateX;
+      const dy = playerPos.y - lastLightUpdateY;
+      const dz = playerPos.z - lastLightUpdateZ;
+      if (dx * dx + dy * dy + dz * dz < ECO_LIGHT_UPDATE_MOVE_THRESHOLD_SQ) {
+        return;
+      }
+    }
+    applyNightLights(currentNightLightsFactor, playerPos);
+  }
+
+  function setNightLightBudget(maxCount: number | null, playerPos?: THREE.Vector3): void {
+    maxNightPointLights = maxCount;
+    lastLightUpdateX = Number.NaN;
+    lastLightUpdateY = Number.NaN;
+    lastLightUpdateZ = Number.NaN;
+    applyNightLights(currentNightLightsFactor, playerPos);
   }
 
   // House shell: force full walls, rear annex, terrace and ceiling visible
@@ -531,6 +638,9 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
     applyNightLighting,
     applyLightingPreset,
     getLightingPreset,
+    setShadowMapSize,
+    setNightLightBudget,
+    updateNightLightsForPlayer,
     updateSkyPosition,
     update: (dt: number) => {
       updateAnimatedMaterials(dt);
