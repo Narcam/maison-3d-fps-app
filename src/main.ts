@@ -12,6 +12,16 @@ import {
   parsePlanFile,
   saveGameConfig,
 } from './data/planLoader.ts';
+import {
+  DriveApiError,
+  disconnectDrive,
+  fetchPlanFromDrive,
+  getDriveEnvConfig,
+  getValidDriveToken,
+  requestDriveAccessToken,
+  resolveDriveFolderId,
+} from './data/drivePlanLoader.ts';
+import { saveCachedPlan } from './data/planCache.ts';
 import { persistHighScore, resolveHighScores } from './data/scoreStore.ts';
 import { CoreEngine } from './engine/CoreEngine.ts';
 import {
@@ -224,6 +234,74 @@ async function bootstrap(): Promise<void> {
   let engine: CoreEngine | null = null;
   let touchControls: TouchControls | null = null;
   let saveTimeout: number | null = null;
+  let driveSyncBusy = false;
+  const driveEnv = getDriveEnvConfig();
+  const isProd = import.meta.env.PROD;
+  const driveConfigured = driveEnv.clientId.length > 0;
+
+  const refreshDriveUi = (): void => {
+    const hasToken = getValidDriveToken() !== null;
+    hud.setDriveUiState({
+      configured: driveConfigured,
+      connected: hasToken,
+      busy: driveSyncBusy,
+      isProd,
+    });
+  };
+
+  const syncPlanFromDrive = async (interactive: boolean): Promise<void> => {
+    if (!engine || driveSyncBusy) return;
+    if (!driveConfigured) {
+      if (interactive) {
+        hud.showError('Connexion Google Drive non configurée (VITE_GOOGLE_CLIENT_ID manquant).');
+      }
+      return;
+    }
+
+    const folderId = resolveDriveFolderId({ envFolderId: driveEnv.defaultFolderId });
+    if (!folderId) {
+      if (interactive) {
+        hud.showError('Dossier Google Drive non configuré (VITE_DRIVE_FOLDER_ID manquant ou invalide).');
+      }
+      return;
+    }
+
+    driveSyncBusy = true;
+    refreshDriveUi();
+    try {
+      let token = getValidDriveToken();
+      if (!token) {
+        if (!interactive) return;
+        token = await requestDriveAccessToken(driveEnv.clientId);
+      }
+
+      const fetched = await fetchPlanFromDrive({
+        accessToken: token.accessToken,
+        folderId,
+      });
+      const syncedAt = fetched.modifiedTime ?? new Date().toISOString();
+      saveCachedPlan(fetched.plan, {
+        source: 'drive',
+        driveModifiedTime: fetched.modifiedTime,
+      });
+      engine.loadPlan(fetched.plan, gameConfig.settings.defaultSpawn, false);
+      hud.setPlanStatus(fetched.plan.metadata.name, 'drive', undefined, syncedAt);
+      hud.showToast(`Plan synchronisé depuis Drive : ${fetched.plan.metadata.name}`);
+    } catch (err) {
+      if (err instanceof DriveApiError && err.requiresReauth) {
+        hud.showError(err.message);
+      } else if (interactive) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors de la synchronisation avec Google Drive.';
+        hud.showError(msg);
+      }
+    } finally {
+      driveSyncBusy = false;
+      refreshDriveUi();
+    }
+  };
 
   const rebuildExportPrompt = (): string => {
     if (!exportSnapshot) return '';
@@ -524,12 +602,19 @@ async function bootstrap(): Promise<void> {
           gameConfig.settings.defaultSpawn,
           loaded.source === 'demo'
         );
-        hud.setPlanStatus(loaded.plan.metadata.name, loaded.source, loaded.warning);
-        hud.showToast(
-          loaded.source === 'live'
-            ? 'Plan réel rechargé.'
-            : 'Plan de démonstration rechargé.'
+        hud.setPlanStatus(
+          loaded.plan.metadata.name,
+          loaded.source,
+          loaded.warning,
+          loaded.syncedAt
         );
+        const toastLabel =
+          loaded.source === 'live'
+            ? 'Plan local rechargé.'
+            : loaded.source === 'cache'
+              ? 'Plan chargé depuis le cache local.'
+              : 'Plan de démonstration rechargé.';
+        hud.showToast(toastLabel);
       })();
     },
     onImportPlanFile: (file: File) => {
@@ -538,7 +623,7 @@ async function bootstrap(): Promise<void> {
         try {
           const loaded = await parsePlanFile(file);
           engine.loadPlan(loaded.plan, gameConfig.settings.defaultSpawn, false);
-          hud.setPlanStatus(loaded.plan.metadata.name, loaded.source);
+          hud.setPlanStatus(loaded.plan.metadata.name, loaded.source, undefined, loaded.syncedAt);
           hud.showToast(`Plan importé : ${loaded.plan.metadata.name}`);
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Fichier invalide.';
@@ -546,7 +631,17 @@ async function bootstrap(): Promise<void> {
         }
       })();
     },
+    onDriveSync: () => {
+      void syncPlanFromDrive(true);
+    },
+    onDriveDisconnect: () => {
+      disconnectDrive();
+      refreshDriveUi();
+      hud.showToast('Déconnecté de Google Drive.');
+    },
   });
+
+  refreshDriveUi();
 
   hud.setTouchMobileMode(touchMobileMode);
   hud.setNativeShareAvailable(isNativeShareAvailable());
@@ -587,7 +682,12 @@ async function bootstrap(): Promise<void> {
 
   try {
     const initialPlan = await loadInitialPlan();
-    hud.setPlanStatus(initialPlan.plan.metadata.name, initialPlan.source, initialPlan.warning);
+    hud.setPlanStatus(
+      initialPlan.plan.metadata.name,
+      initialPlan.source,
+      initialPlan.warning,
+      initialPlan.syncedAt
+    );
 
     engine = await CoreEngine.create(
       container,
@@ -666,6 +766,14 @@ async function bootstrap(): Promise<void> {
     engine.teleportToSpawn(gameConfig.settings.defaultSpawn);
     engine.startLoop();
     hud.setReady(true);
+
+    if (
+      driveConfigured &&
+      getValidDriveToken() !== null &&
+      resolveDriveFolderId({ envFolderId: driveEnv.defaultFolderId }) !== null
+    ) {
+      void syncPlanFromDrive(false);
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erreur d\'initialisation 3D ou physique.';
     hud.showFatalError(msg);

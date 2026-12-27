@@ -11,6 +11,10 @@
   --accent-hover: #1e293b;
   --live-bg: #dcfce7;
   --live-fg: #166534;
+  --drive-bg: #e0e7ff;
+  --drive-fg: #3730a3;
+  --cache-bg: #f1f5f9;
+  --cache-fg: #334155;
   --demo-bg: #fef3c7;
   --demo-fg: #92400e;
   --file-bg: #dbeafe;
@@ -172,6 +176,16 @@ h2 {
   color: var(--live-fg);
 }
 
+.badge-drive {
+  background: var(--drive-bg);
+  color: var(--drive-fg);
+}
+
+.badge-cache {
+  background: var(--cache-bg);
+  color: var(--cache-fg);
+}
+
 .badge-demo {
   background: var(--demo-bg);
   color: var(--demo-fg);
@@ -202,9 +216,29 @@ h2 {
   font-weight: 600;
 }
 
+.plan-meta-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan-sync-meta {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 .plan-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.plan-drive-hint {
+  margin: -4px 0 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
 }
 
 .section {
@@ -640,6 +674,11 @@ input[type='range'] {
   font-size: 0.84rem;
   font-weight: 600;
   pointer-events: none;
+}
+
+body.touch-mobile .toast,
+body.touch-mobile .lighting-toast {
+  top: calc(76px + env(safe-area-inset-top, 0px));
 }
 
 .lighting-toast {

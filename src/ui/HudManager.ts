@@ -51,6 +51,8 @@ export interface HudCallbacks {
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
+  onDriveSync?: () => void;
+  onDriveDisconnect?: () => void;
 }
 
 function getEl<T extends HTMLElement>(id: string): T {
@@ -152,10 +154,14 @@ export class HudManager {
   private readonly lightingToastLabel = getEl<HTMLElement>('lighting-toast-label');
   private readonly planStatusBadge = getEl<HTMLElement>('plan-status-badge');
   private readonly planNameLabel = getEl<HTMLElement>('plan-name-label');
+  private readonly planSyncMeta = getEl<HTMLElement>('plan-sync-meta');
+  private readonly driveConfigHint = getEl<HTMLElement>('drive-config-hint');
   private readonly welcomeError = getEl<HTMLElement>('welcome-error');
   private readonly modeVisitBtn = getEl<HTMLButtonElement>('mode-visit-btn');
   private readonly modeZombieBtn = getEl<HTMLButtonElement>('mode-zombie-btn');
   private readonly btnStart = getEl<HTMLButtonElement>('btn-start');
+  private readonly btnDriveSync = getEl<HTMLButtonElement>('btn-drive-sync');
+  private readonly btnDriveDisconnect = getEl<HTMLButtonElement>('btn-drive-disconnect');
   private readonly btnReloadPlan = getEl<HTMLButtonElement>('btn-reload-plan');
   private readonly btnImportPlan = getEl<HTMLButtonElement>('btn-import-plan');
   private readonly planFileInput = getEl<HTMLInputElement>('plan-file-input');
@@ -300,6 +306,8 @@ export class HudManager {
       const hidden = this.welcomeScoresPanel.classList.toggle('hidden');
       this.btnToggleScores.textContent = hidden ? 'Meilleurs scores' : 'Masquer les scores';
     });
+    this.btnDriveSync.addEventListener('click', () => callbacks.onDriveSync?.());
+    this.btnDriveDisconnect.addEventListener('click', () => callbacks.onDriveDisconnect?.());
     this.btnReloadPlan.addEventListener('click', () => callbacks.onReloadPlan());
     this.btnImportPlan.addEventListener('click', () => this.planFileInput.click());
 
@@ -358,6 +366,7 @@ export class HudManager {
 
   public setTouchMobileMode(enabled: boolean): void {
     this.touchMobileMode = enabled;
+    document.body.classList.toggle('touch-mobile', enabled);
     this.modeZombieBtn.classList.toggle('hidden', enabled);
     this.modeZombieBtn.disabled = enabled;
     this.choiceGrid?.classList.toggle('choice-grid-single', enabled);
@@ -635,17 +644,49 @@ export class HudManager {
     }, 240);
   }
 
-  public setPlanStatus(planName: string, source: PlanSourceKind, warning?: string): void {
+  public setPlanStatus(
+    planName: string,
+    source: PlanSourceKind,
+    warning?: string,
+    syncedAt?: string
+  ): void {
     this.planNameLabel.textContent = planName;
     if (source === 'live') {
-      this.planStatusBadge.textContent = 'Plan réel chargé';
+      this.planStatusBadge.textContent = 'Plan local';
       this.planStatusBadge.className = 'badge badge-live';
+    } else if (source === 'drive') {
+      this.planStatusBadge.textContent = 'Google Drive';
+      this.planStatusBadge.className = 'badge badge-drive';
+    } else if (source === 'cache') {
+      this.planStatusBadge.textContent = 'Cache local';
+      this.planStatusBadge.className = 'badge badge-cache';
     } else if (source === 'file') {
-      this.planStatusBadge.textContent = 'Fichier importé';
+      this.planStatusBadge.textContent = 'Import manuel';
       this.planStatusBadge.className = 'badge badge-file';
     } else {
-      this.planStatusBadge.textContent = 'Plan de démonstration';
+      this.planStatusBadge.textContent = 'Plan démo';
       this.planStatusBadge.className = 'badge badge-demo';
+    }
+
+    if (syncedAt) {
+      const parsedDate = new Date(syncedAt);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        const formatted = parsedDate.toLocaleString('fr-FR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        this.planSyncMeta.textContent = `Synchronisé le ${formatted}`;
+        this.planSyncMeta.classList.remove('hidden');
+      } else {
+        this.planSyncMeta.textContent = '';
+        this.planSyncMeta.classList.add('hidden');
+      }
+    } else {
+      this.planSyncMeta.textContent = '';
+      this.planSyncMeta.classList.add('hidden');
     }
 
     if (warning) {
@@ -655,6 +696,38 @@ export class HudManager {
       this.welcomeError.textContent = '';
       this.welcomeError.classList.add('hidden');
     }
+  }
+
+  public setDriveUiState(state: {
+    configured: boolean;
+    connected: boolean;
+    busy?: boolean;
+    isProd: boolean;
+  }): void {
+    const busy = Boolean(state.busy);
+    this.btnReloadPlan.classList.toggle('hidden', state.isProd);
+
+    if (!state.configured) {
+      this.btnDriveSync.classList.add('hidden');
+      this.btnDriveDisconnect.classList.add('hidden');
+      this.driveConfigHint.textContent =
+        'Google Drive non configuré (import manuel ou plan local disponible).';
+      this.driveConfigHint.classList.remove('hidden');
+      return;
+    }
+
+    this.driveConfigHint.textContent = '';
+    this.driveConfigHint.classList.add('hidden');
+    this.btnDriveSync.classList.remove('hidden');
+    this.btnDriveSync.disabled = busy;
+    if (busy) {
+      this.btnDriveSync.textContent = 'Synchronisation…';
+    } else {
+      this.btnDriveSync.textContent = state.connected
+        ? 'Synchroniser Drive'
+        : 'Connexion Google Drive';
+    }
+    this.btnDriveDisconnect.classList.toggle('hidden', !state.connected || busy);
   }
 
   public setReady(ready: boolean): void {
