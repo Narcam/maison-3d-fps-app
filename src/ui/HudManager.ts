@@ -185,6 +185,7 @@ export class HudManager {
   private readonly btnReloadPlan = getEl<HTMLButtonElement>('btn-reload-plan');
   private readonly btnImportPlan = getEl<HTMLButtonElement>('btn-import-plan');
   private readonly planFileInput = getEl<HTMLInputElement>('plan-file-input');
+  private readonly welcomeSpawnSection = getEl<HTMLElement>('welcome-spawn-section');
   private readonly spawnInteriorBtn = getEl<HTMLButtonElement>('spawn-interior-btn');
   private readonly spawnTerraceBtn = getEl<HTMLButtonElement>('spawn-terrace-btn');
   private readonly sensitivitySlider = getEl<HTMLInputElement>('sensitivity-slider');
@@ -494,6 +495,7 @@ export class HudManager {
     this.selectedMode = mode;
     this.modeVisitBtn.classList.toggle('active', mode === 'visit');
     this.modeZombieBtn.classList.toggle('active', mode === 'zombie');
+    this.welcomeSpawnSection.classList.toggle('hidden', mode !== 'visit');
     this.updateStartButtonLabel();
   }
 
