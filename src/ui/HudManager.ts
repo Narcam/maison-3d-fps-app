@@ -11,6 +11,13 @@ import {
   isValidLightingPreset,
   type LightingPresetId,
 } from '../world/lightingPresets.ts';
+import {
+  EXPORT_ASPECT_RESOLUTIONS,
+  getAvailableStylesForMode,
+  type ExportAspectPreset,
+  type ExportLanguage,
+  type SceneExportSnapshot,
+} from '../export/nanoBananaPrompt.ts';
 
 export interface HudCallbacks {
   onStart: (mode: GameModeId, spawn: SpawnPreference) => void;
@@ -24,6 +31,15 @@ export interface HudCallbacks {
   onToggleMusicMute: () => void;
   onToggleAdvancedEffects: () => void;
   onLightingPresetChange: (preset: LightingPresetId) => void;
+  onOpenExport: () => void;
+  onCloseExport: () => void;
+  onExportAspectChange: (aspect: ExportAspectPreset) => void;
+  onExportLanguageChange: (language: ExportLanguage) => void;
+  onExportStyleChange: (styleId: string) => void;
+  onRegenerateExportPrompt: () => void;
+  onDownloadExportTxt: (text: string) => void;
+  onCopyExportPrompt: (text: string) => void;
+  onDownloadExportPng: () => void;
   onBackHome: () => void;
   onReloadPlan: () => void;
   onImportPlanFile: (file: File) => void;
@@ -45,9 +61,41 @@ export function formatChrono(elapsedSec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
+function formatSceneSummary(snapshot: SceneExportSnapshot): string {
+  const parts: string[] = [];
+  const location = snapshot.currentRoomLabel ?? snapshot.visibleZones[0] ?? 'Vue générale';
+  parts.push(location);
+
+  const itemCount = snapshot.visibleItems.length;
+  const zombieCount = snapshot.visibleZombies.length;
+
+  if (itemCount === 0) {
+    parts.push('aucun élément visible');
+  } else if (zombieCount > 0) {
+    parts.push(`${itemCount} élément${itemCount > 1 ? 's' : ''}`);
+  } else {
+    parts.push(`${itemCount} élément${itemCount > 1 ? 's' : ''} visible${itemCount > 1 ? 's' : ''}`);
+  }
+
+  if (zombieCount > 0) {
+    parts.push(`${zombieCount} zombie${zombieCount > 1 ? 's' : ''} dans le cadre`);
+  }
+
+  return parts.join(' · ');
+}
+
+function isExportAspectPreset(value: string): value is ExportAspectPreset {
+  return value === '16:9' || value === '4:3' || value === '9:16';
+}
+
+function isExportLanguage(value: string): value is ExportLanguage {
+  return value === 'fr' || value === 'en';
+}
+
 export class HudManager {
   private readonly welcomeOverlay = getEl<HTMLElement>('welcome-overlay');
   private readonly pauseOverlay = getEl<HTMLElement>('pause-overlay');
+  private readonly exportOverlay = getEl<HTMLElement>('export-overlay');
   private readonly defeatOverlay = getEl<HTMLElement>('defeat-overlay');
   private readonly victoryOverlay = getEl<HTMLElement>('victory-overlay');
   private readonly crosshair = getEl<HTMLElement>('crosshair');
@@ -117,8 +165,23 @@ export class HudManager {
   private readonly lightingButtons: HTMLButtonElement[];
   private readonly pauseSpawnInterior = getEl<HTMLButtonElement>('pause-spawn-interior');
   private readonly pauseSpawnTerrace = getEl<HTMLButtonElement>('pause-spawn-terrace');
+  private readonly btnOpenExport = getEl<HTMLButtonElement>('btn-open-export');
   private readonly btnResume = getEl<HTMLButtonElement>('btn-resume');
   private readonly btnBackHome = getEl<HTMLButtonElement>('btn-back-home');
+  private readonly exportModeBadge = getEl<HTMLElement>('export-mode-badge');
+  private readonly btnCloseExport = getEl<HTMLButtonElement>('btn-close-export');
+  private readonly exportPreviewImg = getEl<HTMLImageElement>('export-preview-img');
+  private readonly exportPreviewEmpty = getEl<HTMLElement>('export-preview-empty');
+  private readonly exportSceneSummary = getEl<HTMLElement>('export-scene-summary');
+  private readonly exportResolutionLabel = getEl<HTMLElement>('export-resolution-label');
+  private readonly exportAspectSelect = getEl<HTMLSelectElement>('export-aspect-select');
+  private readonly exportLangSelect = getEl<HTMLSelectElement>('export-lang-select');
+  private readonly exportStyleSelect = getEl<HTMLSelectElement>('export-style-select');
+  private readonly exportPromptTextarea = getEl<HTMLTextAreaElement>('export-prompt-textarea');
+  private readonly btnRegeneratePrompt = getEl<HTMLButtonElement>('btn-regenerate-prompt');
+  private readonly btnExportTxt = getEl<HTMLButtonElement>('btn-export-txt');
+  private readonly btnExportCopy = getEl<HTMLButtonElement>('btn-export-copy');
+  private readonly btnExportPng = getEl<HTMLButtonElement>('btn-export-png');
   private readonly fatalOverlay = getEl<HTMLElement>('fatal-error');
   private readonly fatalMessage = getEl<HTMLElement>('fatal-message');
   private readonly btnFatalReload = getEl<HTMLButtonElement>('btn-fatal-reload');
@@ -131,6 +194,7 @@ export class HudManager {
   private lightingToastTimer: number | null = null;
   private flashTimer: number | null = null;
   private hitmarkerTimer: number | null = null;
+  private copyFeedbackTimer: number | null = null;
 
   constructor(callbacks: HudCallbacks) {
     this.lightingButtons = Array.from(
@@ -164,8 +228,36 @@ export class HudManager {
       callbacks.onPlayerNameChange(cleaned);
       callbacks.onStart(this.selectedMode, this.selectedSpawn);
     });
+    this.btnOpenExport.addEventListener('click', () => callbacks.onOpenExport());
     this.btnResume.addEventListener('click', () => callbacks.onResume());
     this.btnBackHome.addEventListener('click', () => callbacks.onBackHome());
+    this.btnCloseExport.addEventListener('click', () => callbacks.onCloseExport());
+    this.exportOverlay.addEventListener('click', (ev) => {
+      if (ev.target === this.exportOverlay) {
+        callbacks.onCloseExport();
+      }
+    });
+    this.exportAspectSelect.addEventListener('change', () => {
+      if (isExportAspectPreset(this.exportAspectSelect.value)) {
+        callbacks.onExportAspectChange(this.exportAspectSelect.value);
+      }
+    });
+    this.exportLangSelect.addEventListener('change', () => {
+      if (isExportLanguage(this.exportLangSelect.value)) {
+        callbacks.onExportLanguageChange(this.exportLangSelect.value);
+      }
+    });
+    this.exportStyleSelect.addEventListener('change', () => {
+      callbacks.onExportStyleChange(this.exportStyleSelect.value);
+    });
+    this.btnRegeneratePrompt.addEventListener('click', () => callbacks.onRegenerateExportPrompt());
+    this.btnExportTxt.addEventListener('click', () => {
+      callbacks.onDownloadExportTxt(this.exportPromptTextarea.value);
+    });
+    this.btnExportCopy.addEventListener('click', () => {
+      callbacks.onCopyExportPrompt(this.exportPromptTextarea.value);
+    });
+    this.btnExportPng.addEventListener('click', () => callbacks.onDownloadExportPng());
     this.btnDefeatRetry.addEventListener('click', () => callbacks.onRetryZombie());
     this.btnDefeatHome.addEventListener('click', () => callbacks.onBackHome());
     this.btnVictoryRetry.addEventListener('click', () => callbacks.onRetryZombie());
@@ -456,6 +548,7 @@ export class HudManager {
     this.hideLightingToast();
     this.welcomeOverlay.classList.remove('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
@@ -476,6 +569,7 @@ export class HudManager {
     this.activeMode = mode;
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.remove('hidden');
@@ -497,6 +591,7 @@ export class HudManager {
     this.pauseTeleportSection.classList.toggle('hidden', mode !== 'visit');
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.remove('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
@@ -506,6 +601,90 @@ export class HudManager {
     this.setDoorPrompt(null);
   }
 
+  public showExportModal(
+    snapshot: SceneExportSnapshot,
+    dataUrl: string | null,
+    aspect: ExportAspectPreset,
+    language: ExportLanguage,
+    styleId: string,
+    promptText: string
+  ): void {
+    this.hideLightingToast();
+    this.resetCopyButtonFeedback();
+
+    const isZombie = snapshot.mode === 'zombie';
+    this.exportModeBadge.textContent = isZombie ? 'Mode Zombie' : 'Visite libre';
+    this.exportModeBadge.className = isZombie ? 'badge badge-zombie' : 'badge badge-file';
+
+    this.exportAspectSelect.value = aspect;
+    this.exportLangSelect.value = language;
+
+    const styles = getAvailableStylesForMode(snapshot.mode);
+    this.exportStyleSelect.innerHTML = '';
+    for (const style of styles) {
+      const opt = document.createElement('option');
+      opt.value = style.id;
+      opt.textContent = style.label;
+      this.exportStyleSelect.appendChild(opt);
+    }
+    const matchingStyle = styles.find((s) => s.id === styleId);
+    this.exportStyleSelect.value = matchingStyle ? matchingStyle.id : (styles[0]?.id ?? '');
+
+    this.exportSceneSummary.textContent = formatSceneSummary(snapshot);
+    this.setExportCapture(dataUrl, aspect);
+    this.setExportPrompt(promptText);
+
+    this.welcomeOverlay.classList.add('hidden');
+    this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.remove('hidden');
+    this.defeatOverlay.classList.add('hidden');
+    this.victoryOverlay.classList.add('hidden');
+    this.crosshair.classList.add('hidden');
+    this.hitmarker.classList.add('hidden');
+    this.inGameHint.classList.add('hidden');
+    this.hudPlayerName.classList.add('hidden');
+    this.setDoorPrompt(null);
+  }
+
+  public setExportCapture(dataUrl: string | null, aspect: ExportAspectPreset): void {
+    const res = EXPORT_ASPECT_RESOLUTIONS[aspect];
+    this.exportResolutionLabel.textContent = `${res.width} × ${res.height}`;
+    if (dataUrl) {
+      this.exportPreviewImg.src = dataUrl;
+      this.exportPreviewImg.classList.remove('hidden');
+      this.exportPreviewEmpty.classList.add('hidden');
+      this.btnExportPng.disabled = false;
+    } else {
+      this.exportPreviewImg.removeAttribute('src');
+      this.exportPreviewImg.classList.add('hidden');
+      this.exportPreviewEmpty.classList.remove('hidden');
+      this.btnExportPng.disabled = true;
+    }
+  }
+
+  public setExportPrompt(promptText: string): void {
+    this.exportPromptTextarea.value = promptText;
+  }
+
+  public triggerCopyButtonFeedback(): void {
+    if (this.copyFeedbackTimer !== null) {
+      window.clearTimeout(this.copyFeedbackTimer);
+    }
+    this.btnExportCopy.textContent = 'Copié ✓';
+    this.copyFeedbackTimer = window.setTimeout(() => {
+      this.btnExportCopy.textContent = 'Copier le prompt';
+      this.copyFeedbackTimer = null;
+    }, 1500);
+  }
+
+  private resetCopyButtonFeedback(): void {
+    if (this.copyFeedbackTimer !== null) {
+      window.clearTimeout(this.copyFeedbackTimer);
+      this.copyFeedbackTimer = null;
+    }
+    this.btnExportCopy.textContent = 'Copier le prompt';
+  }
+
   public showDefeat(snapshot: ZombieHudSnapshot): void {
     this.hideLightingToast();
     this.defeatPlayerLabel.textContent = snapshot.playerName;
@@ -513,6 +692,7 @@ export class HudManager {
     this.defeatZombiesValue.textContent = `${snapshot.zombiesRemaining} / ${snapshot.zombiesTotal}`;
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.remove('hidden');
     this.victoryOverlay.classList.add('hidden');
     this.crosshair.classList.add('hidden');
@@ -539,6 +719,7 @@ export class HudManager {
     this.renderScoresInto(this.victoryScoresList, scores, highlightId);
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.victoryOverlay.classList.remove('hidden');
     this.crosshair.classList.add('hidden');
@@ -574,6 +755,7 @@ export class HudManager {
     this.fatalOverlay.classList.remove('hidden');
     this.welcomeOverlay.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
+    this.exportOverlay.classList.add('hidden');
     this.defeatOverlay.classList.add('hidden');
     this.hudPlayerName.classList.add('hidden');
     this.zombieHud.classList.add('hidden');

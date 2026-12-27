@@ -27,6 +27,7 @@ export interface FpsControllerCallbacks {
   onWeaponCycle?: (delta: number) => void;
   onFlashlightToggle?: () => void;
   onLightingCycle?: () => void;
+  onExportCapture?: () => void;
   onFootstep?: (sprinting: boolean) => void;
 }
 
@@ -84,6 +85,15 @@ export class FpsController {
       !isEditableEventTarget(ev.target)
     ) {
       this.callbacks.onLightingCycle?.();
+    }
+    if (
+      ev.code === 'KeyP' &&
+      this.active &&
+      this.pointerLocked &&
+      !ev.repeat &&
+      !isEditableEventTarget(ev.target)
+    ) {
+      this.callbacks.onExportCapture?.();
     }
     if (this.active && this.pointerLocked && !ev.repeat) {
       if (ev.code === 'Digit1') this.callbacks.onWeaponSlot?.(1);

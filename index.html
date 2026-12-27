@@ -74,6 +74,7 @@
     <span><strong>E</strong> : ouvrir</span>
     <span id="hint-flashlight" class="hidden"><strong>F</strong> : lampe</span>
     <span id="hint-lighting" class="hidden"><strong>L</strong> : ambiance</span>
+    <span><strong>P</strong> : photo IA</span>
     <span><strong>Échap</strong> : menu</span>
   </div>
 
@@ -236,8 +237,70 @@
       </div>
 
       <div class="pause-actions">
+        <button id="btn-open-export" type="button" class="btn btn-secondary">Vue d'artiste — Nano Banana</button>
         <button id="btn-resume" type="button" class="btn btn-primary">Reprendre la visite</button>
         <button id="btn-back-home" type="button" class="btn btn-ghost">Retour à l'accueil</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modale Export pour Nano Banana -->
+  <div id="export-overlay" class="overlay export-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="export-title">
+    <section class="panel export-card">
+      <div class="export-header">
+        <div>
+          <h2 id="export-title">Export pour Nano Banana</h2>
+          <p class="subtitle">Capture PNG haute résolution propre + prompt structuré auto-généré</p>
+        </div>
+        <div class="export-header-actions">
+          <span id="export-mode-badge" class="badge badge-file">Visite libre</span>
+          <button id="btn-close-export" type="button" class="export-close-btn" aria-label="Fermer la fenêtre d'export">&times;</button>
+        </div>
+      </div>
+
+      <div class="export-preview-frame">
+        <img id="export-preview-img" class="export-preview-img hidden" alt="Aperçu de la capture haute résolution" />
+        <span id="export-preview-empty" class="export-preview-empty hidden">Aperçu indisponible pour cette capture.</span>
+        <div class="export-preview-bar">
+          <span id="export-scene-summary" class="export-scene-summary">Vue générale</span>
+          <span id="export-resolution-label" class="export-res-pill">1920 × 1080</span>
+        </div>
+      </div>
+
+      <div class="export-controls-grid">
+        <div class="export-field">
+          <label class="section-title" for="export-aspect-select">Format / Résolution PNG</label>
+          <select id="export-aspect-select" class="export-select">
+            <option value="16:9">16:9 — Paysage HD (1920 × 1080)</option>
+            <option value="4:3">4:3 — Architecture (1440 × 1080)</option>
+            <option value="9:16">9:16 — Vertical / Mobile (1080 × 1920)</option>
+          </select>
+        </div>
+        <div class="export-field">
+          <label class="section-title" for="export-lang-select">Langue du prompt</label>
+          <select id="export-lang-select" class="export-select">
+            <option value="fr">Français</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="export-field export-field-full">
+          <label class="section-title" for="export-style-select">Style visuel cible</label>
+          <select id="export-style-select" class="export-select"></select>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="export-prompt-header">
+          <label class="section-title" for="export-prompt-textarea">Prompt structuré</label>
+          <button id="btn-regenerate-prompt" type="button" class="btn btn-secondary btn-sm">Régénérer</button>
+        </div>
+        <textarea id="export-prompt-textarea" class="export-prompt-textarea" spellcheck="true"></textarea>
+      </div>
+
+      <div class="export-actions">
+        <button id="btn-export-txt" type="button" class="btn btn-secondary">Télécharger .txt</button>
+        <button id="btn-export-copy" type="button" class="btn btn-secondary">Copier le prompt</button>
+        <button id="btn-export-png" type="button" class="btn btn-primary">Télécharger PNG HD</button>
       </div>
     </section>
   </div>

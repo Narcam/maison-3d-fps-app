@@ -25,6 +25,12 @@ import { VisitMode } from '../modes/VisitMode.ts';
 import { ZombieMode } from '../modes/ZombieMode.ts';
 import type { GameModeContext, GameModeId, ZombieHudSnapshot } from '../modes/IGameMode.ts';
 import type { SoundEngine } from '../audio/SoundEngine.ts';
+import {
+  EXPORT_ASPECT_RESOLUTIONS,
+  type ExportAspectPreset,
+  type SceneExportSnapshot,
+} from '../export/nanoBananaPrompt.ts';
+import { inspectVisibleScene } from '../export/sceneInspector.ts';
 
 export interface CoreEngineCallbacks {
   onLockChange?: (locked: boolean) => void;
@@ -36,6 +42,7 @@ export interface CoreEngineCallbacks {
   onHitConfirm?: () => void;
   onPickupToast?: (message: string) => void;
   onLightingCycle?: () => void;
+  onExportCapture?: () => void;
 }
 
 export class CoreEngine {
@@ -49,6 +56,7 @@ export class CoreEngine {
   private readonly physics: PhysicsWorld;
   private readonly controller: FpsController;
   private readonly modeManager: ModeManager;
+  private readonly zombieMode: ZombieMode;
   private readonly soundEngine: SoundEngine;
   private readonly callbacks: CoreEngineCallbacks;
 
@@ -143,8 +151,9 @@ export class CoreEngine {
     );
 
     this.modeManager = new ModeManager();
+    this.zombieMode = new ZombieMode();
     this.modeManager.register(new VisitMode());
-    this.modeManager.register(new ZombieMode());
+    this.modeManager.register(this.zombieMode);
     this.modeManager.activate('visit', this.createModeContext());
 
     const tryInteractDoor = (): void => {
@@ -193,6 +202,11 @@ export class CoreEngine {
       onLightingCycle: () => {
         if (this.sessionPlaying && this.modeManager.getActiveMode()?.id === 'visit') {
           this.callbacks.onLightingCycle?.();
+        }
+      },
+      onExportCapture: () => {
+        if (this.sessionPlaying) {
+          this.callbacks.onExportCapture?.();
         }
       },
       onFootstep: (sprinting) => {
@@ -341,6 +355,14 @@ export class CoreEngine {
     this.modeManager.getActiveMode()?.onPauseChange?.(paused, this.createModeContext());
   }
 
+  public pauseForExport(): void {
+    this.sessionPlaying = false;
+    this.modeManager.getActiveMode()?.onPauseChange?.(true, this.createModeContext());
+    this.controller.setActive(false);
+    this.controller.exitPointerLock();
+    this.clearDoorTarget();
+  }
+
   public pauseForDefeat(): void {
     this.sessionPlaying = false;
     this.controller.setActive(false);
@@ -415,6 +437,75 @@ export class CoreEngine {
 
   public getPlayableBounds(): PlayableBounds {
     return { ...this.physics.playableBounds };
+  }
+
+  public inspectSceneForExport(): SceneExportSnapshot | null {
+    const activeModeId: GameModeId = this.modeManager.getActiveMode()?.id ?? 'visit';
+    const isZombie = activeModeId === 'zombie';
+    const zombies = isZombie
+      ? this.zombieMode.getZombies().map((z) => ({
+          alive: z.alive,
+          x: z.x,
+          y: z.y,
+          z: z.z,
+          hitboxHeight: z.hitbox.height,
+        }))
+      : undefined;
+    const equippedWeaponLabel = isZombie ? this.zombieMode.getEquippedWeaponLabel() : null;
+
+    return inspectVisibleScene({
+      camera: this.camera,
+      activePlan: this.activePlan,
+      world: this.world,
+      doorSystem: this.doorSystem,
+      mode: activeModeId,
+      lightingPreset: this.visitLightingPreset,
+      zombies,
+      equippedWeaponLabel,
+    });
+  }
+
+  public captureCleanFrameDataUrl(aspect: ExportAspectPreset): string | null {
+    const { width, height } = EXPORT_ASPECT_RESOLUTIONS[aspect];
+    const prevSize = this.renderer.getSize(new THREE.Vector2());
+    const prevPixelRatio = this.renderer.getPixelRatio();
+    const prevAspect = this.camera.aspect;
+
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.composer.setPixelRatio(1);
+      this.composer.setSize(width, height);
+      this.bloomPass.setSize(width, height);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.world.updateSkyPosition(this.camera.position);
+
+      if (this.advancedEffectsEnabled) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+
+      return this.renderer.domElement.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.renderer.setPixelRatio(prevPixelRatio);
+      this.renderer.setSize(prevSize.x, prevSize.y, false);
+      this.composer.setPixelRatio(prevPixelRatio);
+      this.composer.setSize(prevSize.x, prevSize.y);
+      this.bloomPass.setSize(prevSize.x, prevSize.y);
+      this.camera.aspect = prevAspect;
+      this.camera.updateProjectionMatrix();
+      this.world.updateSkyPosition(this.camera.position);
+
+      if (this.advancedEffectsEnabled) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
   }
 
   public startLoop(): void {

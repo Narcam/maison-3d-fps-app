@@ -22,6 +22,13 @@ import {
   isValidLightingPreset,
   type LightingPresetId,
 } from './world/lightingPresets.ts';
+import {
+  buildNanoBananaPrompt,
+  getAvailableStylesForMode,
+  type ExportAspectPreset,
+  type ExportLanguage,
+  type SceneExportSnapshot,
+} from './export/nanoBananaPrompt.ts';
 
 ensureZodJitless();
 
@@ -29,7 +36,72 @@ const STORAGE_PLAYER_NAME_KEY = 'maison3d_player_name';
 const STORAGE_ADVANCED_FX_KEY = 'maison3d_advanced_fx';
 const STORAGE_VISIT_LIGHTING_KEY = 'maison3d_visit_lighting';
 
-type AppPhase = 'welcome' | 'playing' | 'paused' | 'defeated' | 'victory';
+type AppPhase = 'welcome' | 'playing' | 'paused' | 'export' | 'defeated' | 'victory';
+
+function formatExportTimestamp(date: Date = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const mimeMatch = /^data:([^;,]+)/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const base64 = dataUrl.slice(commaIdx + 1);
+  try {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below.
+    }
+  }
+  const helper = document.createElement('textarea');
+  helper.value = text;
+  helper.setAttribute('readonly', '');
+  helper.style.position = 'fixed';
+  helper.style.left = '-9999px';
+  helper.style.top = '0';
+  document.body.appendChild(helper);
+  helper.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  helper.remove();
+  return ok;
+}
 
 function loadSavedPlayerName(): string {
   try {
@@ -100,9 +172,75 @@ async function bootstrap(): Promise<void> {
   let playerName = loadSavedPlayerName();
   let advancedFxEnabled = loadAdvancedFxEnabled();
   let visitLightingPreset = loadVisitLightingPreset();
+  let exportAspect: ExportAspectPreset = '16:9';
+  let exportLanguage: ExportLanguage = 'fr';
+  const exportStyleByMode: Record<GameModeId, string> = {
+    visit: getAvailableStylesForMode('visit')[0]?.id ?? 'arch_photo',
+    zombie: getAvailableStylesForMode('zombie')[0]?.id ?? 'horror_cinema',
+  };
+  let exportSnapshot: SceneExportSnapshot | null = null;
+  let exportDataUrl: string | null = null;
   const soundEngine = new SoundEngine();
   let engine: CoreEngine | null = null;
   let saveTimeout: number | null = null;
+
+  const rebuildExportPrompt = (): string => {
+    if (!exportSnapshot) return '';
+    const styleId = exportStyleByMode[exportSnapshot.mode];
+    return buildNanoBananaPrompt(exportSnapshot, {
+      styleId,
+      language: exportLanguage,
+    });
+  };
+
+  const openExportModal = (fromPlaying: boolean): void => {
+    if (!engine) return;
+    if (fromPlaying && phase !== 'playing') return;
+    if (!fromPlaying && phase !== 'paused') return;
+
+    // Capturer l'état et l'image AVANT toute modification d'overlay ou sortie du Pointer Lock.
+    const snapshot = engine.inspectSceneForExport();
+    if (!snapshot) {
+      hud.showToast('Impossible de capturer la scène pour le moment.');
+      return;
+    }
+    const dataUrl = engine.captureCleanFrameDataUrl(exportAspect);
+    exportSnapshot = snapshot;
+    exportDataUrl = dataUrl;
+
+    const styles = getAvailableStylesForMode(snapshot.mode);
+    if (!styles.some((s) => s.id === exportStyleByMode[snapshot.mode])) {
+      exportStyleByMode[snapshot.mode] = styles[0]?.id ?? '';
+    }
+
+    phase = 'export';
+    if (fromPlaying) {
+      engine.pauseForExport();
+    }
+    hud.showExportModal(
+      snapshot,
+      dataUrl,
+      exportAspect,
+      exportLanguage,
+      exportStyleByMode[snapshot.mode],
+      rebuildExportPrompt()
+    );
+  };
+
+  const closeExportModal = (): void => {
+    if (phase !== 'export') return;
+    phase = 'paused';
+    exportSnapshot = null;
+    exportDataUrl = null;
+    hud.showPause(activeMode);
+  };
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'Escape' && phase === 'export') {
+      ev.preventDefault();
+      closeExportModal();
+    }
+  });
 
   const applyVisitLightingPreset = (preset: LightingPresetId, showToastFeedback: boolean): void => {
     visitLightingPreset = preset;
@@ -196,10 +334,66 @@ async function bootstrap(): Promise<void> {
     onLightingPresetChange: (preset: LightingPresetId) => {
       applyVisitLightingPreset(preset, false);
     },
+    onOpenExport: () => {
+      openExportModal(false);
+    },
+    onCloseExport: () => {
+      closeExportModal();
+    },
+    onExportAspectChange: (aspect: ExportAspectPreset) => {
+      exportAspect = aspect;
+      if (!engine || phase !== 'export') return;
+      exportDataUrl = engine.captureCleanFrameDataUrl(aspect);
+      hud.setExportCapture(exportDataUrl, aspect);
+    },
+    onExportLanguageChange: (language: ExportLanguage) => {
+      exportLanguage = language;
+      if (phase !== 'export' || !exportSnapshot) return;
+      hud.setExportPrompt(rebuildExportPrompt());
+    },
+    onExportStyleChange: (styleId: string) => {
+      if (!exportSnapshot) return;
+      exportStyleByMode[exportSnapshot.mode] = styleId;
+      if (phase !== 'export') return;
+      hud.setExportPrompt(rebuildExportPrompt());
+    },
+    onRegenerateExportPrompt: () => {
+      if (phase !== 'export' || !exportSnapshot) return;
+      hud.setExportPrompt(rebuildExportPrompt());
+    },
+    onDownloadExportTxt: (text: string) => {
+      if (!exportSnapshot) return;
+      const filename = `maison3d_prompt_${exportSnapshot.mode}_${formatExportTimestamp()}.txt`;
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      triggerBlobDownload(blob, filename);
+    },
+    onCopyExportPrompt: (text: string) => {
+      void (async () => {
+        const ok = await copyTextToClipboard(text);
+        if (ok) {
+          hud.triggerCopyButtonFeedback();
+        } else {
+          hud.showToast('Impossible de copier automatiquement.');
+        }
+      })();
+    },
+    onDownloadExportPng: () => {
+      if (!exportSnapshot || !exportDataUrl) return;
+      const blob = dataUrlToBlob(exportDataUrl);
+      if (!blob) {
+        hud.showToast('Erreur lors de la préparation du fichier PNG.');
+        return;
+      }
+      const aspectSlug = exportAspect.replace(':', 'x');
+      const filename = `maison3d_capture_${exportSnapshot.mode}_${aspectSlug}_${formatExportTimestamp()}.png`;
+      triggerBlobDownload(blob, filename);
+    },
     onBackHome: () => {
       if (!engine) return;
       phase = 'welcome';
       activeMode = 'visit';
+      exportSnapshot = null;
+      exportDataUrl = null;
       engine.stopSession();
       hud.setWelcomeScores(resolveHighScores(gameConfig.highScores, scoresFromServer));
       hud.showWelcome();
@@ -281,6 +475,9 @@ async function bootstrap(): Promise<void> {
         onLightingCycle: () => {
           if (phase !== 'playing' || activeMode !== 'visit') return;
           applyVisitLightingPreset(getNextLightingPreset(visitLightingPreset), true);
+        },
+        onExportCapture: () => {
+          openExportModal(true);
         },
         onZombieDefeat: (snapshot) => {
           phase = 'defeated';

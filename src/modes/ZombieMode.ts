@@ -7,10 +7,10 @@
 import type { GameModeContext, IGameMode, ZombieHudSnapshot } from './IGameMode.ts';
 import { Flashlight } from '../player/Flashlight.ts';
 import { NavGrid } from '../ai/NavGrid.ts';
-import { ZombieManager } from '../ai/ZombieManager.ts';
+import { ZombieManager, type ZombieEntity } from '../ai/ZombieManager.ts';
 import { PlayerHealth, PLAYER_MAX_HP } from '../ai/PlayerHealth.ts';
 import { BloodEffect } from '../combat/BloodEffect.ts';
-import { WeaponSystem } from '../combat/WeaponSystem.ts';
+import { WeaponSystem, WEAPON_SPECS } from '../combat/WeaponSystem.ts';
 import { WeaponPickups } from '../combat/WeaponPickups.ts';
 import { MedkitPickup } from '../combat/MedkitPickup.ts';
 
@@ -260,6 +260,14 @@ export class ZombieMode implements IGameMode {
     const weaponPrompt = this.weaponPickups?.getNearbyPrompt(playerPos) ?? null;
     if (weaponPrompt) return weaponPrompt;
     return this.medkitPickup?.getNearbyPrompt(playerPos, this.health.hp, this.health.maxHp) ?? null;
+  }
+
+  public getZombies(): readonly ZombieEntity[] {
+    return this.zombieManager ? this.zombieManager.getZombies() : [];
+  }
+
+  public getEquippedWeaponLabel(): string | null {
+    return this.weaponSystem ? WEAPON_SPECS[this.weaponSystem.getActiveWeapon()].label : null;
   }
 
   public onExit(ctx: GameModeContext): void {
