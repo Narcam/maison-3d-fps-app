@@ -427,16 +427,31 @@ export class NavGrid {
         if (Math.abs(lz) > hd + passMargin) return;
         if (Math.abs(lx) > hw - 0.04) return;
 
-        // Sliding glass bay: left half is permanently fixed glass
-        if (door.kind === 'sliding' && lx <= 0.04) {
-          cell.baseWalkable = false;
+        // Openable windows stay non-walkable while allowing sight/combat when open
+        if (door.kind === 'window') {
+          if (Math.abs(lz) <= hd + DOOR_MARGIN_M) {
+            cell.doorId = door.id;
+            cell.baseWalkable = false;
+            cell.blocksVision = false;
+          }
           return;
         }
 
-        // Only cells passing through the doorway frame/leaf are linked to doorId
+        // Sliding glass bay: left half is permanently fixed glass
+        if (door.kind === 'sliding' && lx <= 0.04) {
+          cell.baseWalkable = false;
+          cell.blocksSight = true;
+          cell.blocksVision = false;
+          return;
+        }
+
+        // Only cells passing through the doorway frame/leaf are linked to doorId.
+        // Clear any blocksSight/blocksVision bleed stamped by adjacent walls' margins.
         if (Math.abs(lz) <= hd + DOOR_MARGIN_M + this.cellSize * 0.35) {
           cell.doorId = door.id;
           cell.baseWalkable = true;
+          cell.blocksSight = false;
+          cell.blocksVision = false;
         }
       });
     }
@@ -468,9 +483,9 @@ export class NavGrid {
 
   public syncDoors(): void {
     const states = this.doorQuery.getDoorStates();
-    const blockingById = new Map<string, boolean>();
+    const stateById = new Map<string, DoorStateInfo>();
     for (const st of states) {
-      blockingById.set(st.id, st.isBlocking);
+      stateById.set(st.id, st);
     }
 
     for (let i = 0; i < this.cells.length; i++) {
@@ -479,7 +494,13 @@ export class NavGrid {
         cell.doorBlocked = false;
         continue;
       }
-      const stateBlocked = blockingById.get(cell.doorId) ?? false;
+      const st = stateById.get(cell.doorId);
+      if (st?.kind === 'window') {
+        cell.blocksSight = st.isBlocking;
+        cell.doorBlocked = false;
+        continue;
+      }
+      const stateBlocked = st?.isBlocking ?? false;
       cell.doorBlocked = stateBlocked || this.doorQuery.isBlockingAt(cell.x, cell.z, DOOR_MARGIN_M);
     }
   }

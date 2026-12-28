@@ -12,6 +12,11 @@ export const OPENING_ITEM_TYPES = new Set<string>([
   'interior_door',
 ]);
 
+export const OPENABLE_WINDOW_TYPES = new Set<string>([
+  'window_unit',
+  'fenetre_volets',
+]);
+
 export const GROUND_SUPPORT_TYPES = new Set<string>([
   'sol_exterieur',
   'sol_carrelage_60',

@@ -14,7 +14,11 @@ import {
 } from './materials.ts';
 import { CATALOG } from './catalog.ts';
 import { buildHouseStructure, type HouseStructure } from './structure.ts';
-import { OPENING_ITEM_TYPES, POOL_TYPES } from '../physics/colliderFilter.ts';
+import {
+  OPENABLE_WINDOW_TYPES,
+  OPENING_ITEM_TYPES,
+  POOL_TYPES,
+} from '../physics/colliderFilter.ts';
 import {
   DEFAULT_LIGHTING_PRESET,
   getLightingPresetConfig,
@@ -515,7 +519,7 @@ export function buildWorld(scene: THREE.Scene, plan: PlanMaison): BuiltWorld {
   const openingItems: PlanItem[] = [];
 
   for (const item of plan.items) {
-    if (OPENING_ITEM_TYPES.has(item.type)) {
+    if (OPENING_ITEM_TYPES.has(item.type) || OPENABLE_WINDOW_TYPES.has(item.type)) {
       openingItems.push({ ...item });
       continue;
     }

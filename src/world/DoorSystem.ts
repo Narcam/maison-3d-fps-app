@@ -12,7 +12,11 @@ import type {
 } from '../contracts/gameConfigSchema.ts';
 import { MAT, getMaterial } from './materials.ts';
 import { buildArticulatedIronGateParts } from './catalog.ts';
-import { OPENING_ITEM_TYPES, type PlayableBounds } from '../physics/colliderFilter.ts';
+import {
+  OPENABLE_WINDOW_TYPES,
+  OPENING_ITEM_TYPES,
+  type PlayableBounds,
+} from '../physics/colliderFilter.ts';
 import type {
   DoorColliderHandle,
   QuatLike,
@@ -23,7 +27,7 @@ export const DOOR_INTERACT_RANGE_M = 2.6;
 export const CEILING_HEIGHT_M = 2.50;
 const ANIM_SPEED_PER_S = 3.2;
 
-export type DoorMotionKind = 'swing' | 'double_swing' | 'sliding' | 'garage';
+export type DoorMotionKind = 'swing' | 'double_swing' | 'sliding' | 'garage' | 'window';
 
 export interface DoorPhysicsBridge {
   addStaticDoorBox(
@@ -70,6 +74,10 @@ export interface DoorStateInfo {
   h: number;
   d: number;
   rotY: number;
+  /** World-space bottom Y of the unobstructed window opening (when kind === 'window'). */
+  sillY?: number;
+  /** World-space top Y of the unobstructed window opening (when kind === 'window'). */
+  openTopY?: number;
 }
 
 interface MovingPart {
@@ -103,6 +111,8 @@ interface ManagedDoor {
   sinYaw: number;
   fixedHalfSide?: 'left' | 'right';
   fixedRightStartLocalX?: number;
+  sillY?: number;
+  openTopY?: number;
   parts: MovingPart[];
 }
 
@@ -306,7 +316,7 @@ export class DoorSystem {
     this.physics = physics;
 
     for (const item of plan.items) {
-      if (!OPENING_ITEM_TYPES.has(item.type)) continue;
+      if (!OPENING_ITEM_TYPES.has(item.type) && !OPENABLE_WINDOW_TYPES.has(item.type)) continue;
       const override = gameConfig.openingOverrides[item.id];
       this.registerPlanOpening(item, override);
     }
@@ -381,6 +391,11 @@ export class DoorSystem {
 
       case 'portail_fer_noir':
         this.buildIronGate(item, label, override?.openAngleDeg ?? 95, defaultOpen, override?.swingSign);
+        return;
+
+      case 'window_unit':
+      case 'fenetre_volets':
+        this.buildOpenableWindow(item, label, defaultOpen);
         return;
     }
   }
@@ -825,6 +840,167 @@ export class DoorSystem {
     });
   }
 
+  private buildOpenableWindow(item: PlanItem, label: string, defaultOpen: boolean): void {
+    const { group, cosYaw, sinYaw } = this.createDoorRoot(item.id, item.x, item.y, item.z, item.rotY);
+    const primaryMat = getMaterial(item.color || 'wallExt');
+    const isShutters = item.type === 'fenetre_volets';
+    const defaultSill = item.y >= 0.5 ? 0 : isShutters ? 1.0 : 0.95;
+    const sillH = item.sillH !== undefined ? item.sillH : defaultSill;
+    const wallTop = item.y >= 0.5 ? item.h : Math.max(item.h, CEILING_HEIGHT_M);
+    const lintelH = isShutters && item.h > sillH + 0.5 ? Math.min(0.35, item.h * 0.14) : 0;
+    const openTop = Math.min(item.h - lintelH, wallTop);
+
+    // Solid sill below window opening
+    if (sillH > 0.01) {
+      addBoundsBox(
+        group,
+        -item.w * 0.5,
+        item.w * 0.5,
+        0,
+        Math.min(sillH, wallTop),
+        -item.d * 0.5,
+        item.d * 0.5,
+        primaryMat,
+        item.id
+      );
+    }
+
+    const openY1 = sillH + 0.05;
+    const openH = Math.max(0.05, openTop - openY1);
+    const frameD = Math.min(0.09, item.d * 0.44);
+    const border = Math.min(0.052, item.w * 0.12, openH * 0.18);
+
+    // Sill ledge & outer window frame (static)
+    addBoundsBox(
+      group,
+      -item.w * 0.5,
+      item.w * 0.5,
+      sillH,
+      openY1,
+      -item.d * 0.42,
+      item.d * 0.42,
+      MAT.whiteFrame,
+      item.id
+    );
+    addBoundsBox(
+      group,
+      -item.w * 0.5,
+      -item.w * 0.5 + border,
+      openY1,
+      openTop,
+      -frameD * 0.5,
+      frameD * 0.5,
+      MAT.whiteFrame,
+      item.id
+    );
+    addBoundsBox(
+      group,
+      item.w * 0.5 - border,
+      item.w * 0.5,
+      openY1,
+      openTop,
+      -frameD * 0.5,
+      frameD * 0.5,
+      MAT.whiteFrame,
+      item.id
+    );
+    addBoundsBox(
+      group,
+      -item.w * 0.5,
+      item.w * 0.5,
+      openTop - border,
+      openTop,
+      -frameD * 0.5,
+      frameD * 0.5,
+      MAT.whiteFrame,
+      item.id
+    );
+
+    // Solid lintel above window opening up to wallTop
+    if (openTop < wallTop - 0.01) {
+      addBoundsBox(
+        group,
+        -item.w * 0.5,
+        item.w * 0.5,
+        openTop,
+        wallTop,
+        -item.d * 0.5,
+        item.d * 0.5,
+        primaryMat,
+        item.id
+      );
+    }
+
+    // Articulated casement glass leaves (swing inward toward -Z)
+    const innerW = Math.max(0.12, item.w - border * 2);
+    const leafH = Math.max(0.1, openH - border);
+    const leafD = Math.max(0.03, frameD * 0.5);
+    const openRad = THREE.MathUtils.degToRad(95);
+    const progress = defaultOpen ? 1 : 0;
+    const parts: MovingPart[] = [];
+
+    const addWindowLeaf = (hingeX: number, leafW: number, dir: 1 | -1): void => {
+      const pivot = new THREE.Group();
+      pivot.position.set(hingeX, openY1, 0);
+      const leafMesh = createGlassLeafMesh(leafW, leafH, leafD, item.id);
+      leafMesh.position.set(dir * leafW * 0.5, 0, 0);
+      pivot.add(leafMesh);
+
+      const targetRotY = dir === 1 ? openRad : -openRad;
+      pivot.rotation.y = progress * targetRotY;
+      group.add(pivot);
+
+      parts.push({
+        object: pivot,
+        collider: null,
+        colliderLocalCenter: new THREE.Vector3(dir * leafW * 0.5, leafH * 0.5, 0),
+        baseRotY: 0,
+        targetRotY,
+      });
+    };
+
+    if (item.w >= 0.85) {
+      const leafW = innerW * 0.5;
+      addWindowLeaf(-item.w * 0.5 + border, leafW, 1);
+      addWindowLeaf(item.w * 0.5 - border, leafW, -1);
+    } else {
+      addWindowLeaf(-item.w * 0.5 + border, innerW, 1);
+    }
+
+    tagDoorId(group, item.id);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.userData['itemType'] = item.type;
+        obj.userData['itemId'] = item.id;
+      }
+    });
+
+    const sillY = item.y + openY1;
+    const openTopY = item.y + Math.max(openY1 + 0.05, openTop - border);
+
+    this.doors.set(item.id, {
+      id: item.id,
+      label,
+      type: item.type,
+      kind: 'window',
+      group,
+      isOpen: defaultOpen,
+      progress,
+      x: item.x,
+      y: item.y,
+      z: item.z,
+      w: item.w,
+      h: item.h,
+      d: item.d,
+      rotY: item.rotY,
+      cosYaw,
+      sinYaw,
+      sillY,
+      openTopY,
+      parts,
+    });
+  }
+
   private syncColliders(): void {
     if (!this.physics) return;
     for (const door of this.doors.values()) {
@@ -978,6 +1154,9 @@ export class DoorSystem {
    */
   public isBlockingAt(x: number, z: number, margin = 0.25): boolean {
     for (const door of this.doors.values()) {
+      // Windows remain non-walkable via NavGrid/static colliders and should not
+      // trigger closed-door vision/movement checks as swing doors.
+      if (door.kind === 'window') continue;
       const dx = x - door.x;
       const dz = z - door.z;
       // Rotate world offset into door local space (-rotY)
@@ -1021,7 +1200,7 @@ export class DoorSystem {
   }
 
   private toStateInfo(door: ManagedDoor): DoorStateInfo {
-    return {
+    const info: DoorStateInfo = {
       id: door.id,
       label: door.label,
       type: door.type,
@@ -1037,6 +1216,9 @@ export class DoorSystem {
       d: door.d,
       rotY: door.rotY,
     };
+    if (door.sillY !== undefined) info.sillY = door.sillY;
+    if (door.openTopY !== undefined) info.openTopY = door.openTopY;
+    return info;
   }
 
   public dispose(): void {
