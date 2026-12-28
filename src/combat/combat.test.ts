@@ -999,4 +999,196 @@ describe('Lot 3-fix — Balancing (2/3 PV), Weapon Damage, 2 Medkits, Visual Sig
 
     doorSystem.dispose();
   });
+
+  it('lets direct shots and touch aim-assist hit through open doors and open windows, while blocking closed ones, sill, and walls (Lot M7)', () => {
+    const plan = createCombatTestPlan();
+    // Replace win_south with a ground-based window (sillH = 0.95) to test sill vs open pane
+    plan.items = plan.items.filter((i) => i.id !== 'win_south');
+    plan.items.push({
+      id: 'win_south',
+      layer: 'plan',
+      type: 'window_unit',
+      name: 'Fenêtre Sud',
+      zone: 'Salon',
+      x: -4.0,
+      y: 0,
+      z: 2.0,
+      rotY: 0,
+      w: 1.8,
+      h: 2.15,
+      d: 0.2,
+      sillH: 0.95,
+      color: 'whiteFrame',
+      locked: false,
+      isRear: false,
+    });
+
+    const bounds = computePlayableBounds(plan);
+    const itemsRoot = new THREE.Group();
+    const wallMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 2.5, 3.4),
+      new THREE.MeshBasicMaterial()
+    );
+    wallMesh.position.set(0, 1.25, -4.3);
+    wallMesh.userData['itemId'] = 'wall_div_n';
+    wallMesh.userData['itemType'] = 'wall_int';
+    wallMesh.updateMatrixWorld(true);
+    itemsRoot.add(wallMesh);
+    const doorSystem = new DoorSystem(itemsRoot, null, plan, createDefaultGameConfig(), false, bounds);
+    itemsRoot.updateMatrixWorld(true);
+    const navGrid = new NavGrid(plan, bounds, doorSystem, { cellSize: 0.35 });
+    const occlusion: CombatOcclusionQuery = { navGrid, doorSystem, obstacleRoots: [itemsRoot] };
+
+    const zombieBehindDoor: ZombieCombatTarget & { hp: number; state: ZombieAiState; speed: number } = {
+      id: 'z_door',
+      hp: 4,
+      alive: true,
+      state: 'idle',
+      x: 1.2,
+      y: 0,
+      z: -2.0,
+      speed: 0,
+      hitbox: { radius: 0.32, height: 1.72 },
+    };
+    const zombieBehindWindow: ZombieCombatTarget & { hp: number; state: ZombieAiState; speed: number } = {
+      id: 'z_win',
+      hp: 4,
+      alive: true,
+      state: 'idle',
+      x: -4.0,
+      y: 0,
+      z: 3.8,
+      speed: 0,
+      hitbox: { radius: 0.32, height: 1.72 },
+    };
+    const zombieBehindWall: ZombieCombatTarget & { hp: number; state: ZombieAiState; speed: number } = {
+      id: 'z_wall',
+      hp: 4,
+      alive: true,
+      state: 'idle',
+      x: 1.2,
+      y: 0,
+      z: -4.2,
+      speed: 0,
+      hitbox: { radius: 0.32, height: 1.72 },
+    };
+    const targets = makeMockHitQuery([zombieBehindDoor, zombieBehindWindow, zombieBehindWall]);
+
+    const slightAngleRad = (3.5 * Math.PI) / 180;
+    const dirXOff: Vec3 = { x: Math.cos(slightAngleRad), y: 0, z: Math.sin(slightAngleRad) };
+    const dirZOff: Vec3 = { x: Math.sin(slightAngleRad), y: 0, z: Math.cos(slightAngleRad) };
+
+    // --- 1. Closed door & closed window & solid wall all block direct + aim-assist ---
+    expect(
+      resolveOccludedHitscanShot({ x: -1.2, y: 1.2, z: -2.0 }, { x: 1, y: 0, z: 0 }, 35, 1, occlusion, targets)
+        .hitZombieId
+    ).toBeNull();
+    expect(
+      resolveOccludedHitscanShot({ x: -1.2, y: 1.2, z: -2.0 }, dirXOff, 35, 1, occlusion, targets, {
+        touchAimAssist: true,
+      }).hitZombieId
+    ).toBeNull();
+
+    expect(
+      resolveOccludedHitscanShot({ x: -4.0, y: 1.4, z: 0.4 }, { x: 0, y: 0, z: 1 }, 35, 1, occlusion, targets)
+        .hitZombieId
+    ).toBeNull();
+    expect(
+      resolveOccludedHitscanShot({ x: -4.0, y: 1.4, z: 0.4 }, dirZOff, 35, 1, occlusion, targets, {
+        touchAimAssist: true,
+      }).hitZombieId
+    ).toBeNull();
+
+    expect(
+      resolveOccludedHitscanShot({ x: -1.2, y: 1.2, z: -4.2 }, { x: 1, y: 0, z: 0 }, 35, 1, occlusion, targets)
+        .hitZombieId
+    ).toBeNull();
+    expect(
+      resolveOccludedHitscanShot({ x: -1.2, y: 1.2, z: -4.2 }, dirXOff, 35, 1, occlusion, targets, {
+        touchAimAssist: true,
+      }).hitZombieId
+    ).toBeNull();
+
+    // --- 2. Open door_mid: direct shot AND touch aim-assist both hit cleanly ---
+    doorSystem.toggleDoor('door_mid');
+    for (let i = 0; i < 4; i++) doorSystem.update(0.1);
+    navGrid.syncDoors();
+
+    const directOpenDoor = resolveOccludedHitscanShot(
+      { x: -1.2, y: 1.2, z: -2.0 },
+      { x: 1, y: 0, z: 0 },
+      35,
+      1,
+      occlusion,
+      targets
+    );
+    expect(directOpenDoor.hitZombieId).toBe('z_door');
+    expect(directOpenDoor.blockedByObstacle).toBe(false);
+
+    const assistOpenDoor = resolveOccludedHitscanShot(
+      { x: -1.2, y: 1.2, z: -2.0 },
+      dirXOff,
+      35,
+      1,
+      occlusion,
+      targets,
+      { touchAimAssist: true }
+    );
+    expect(assistOpenDoor.hitZombieId).toBe('z_door');
+    expect(assistOpenDoor.blockedByObstacle).toBe(false);
+    expect(zombieBehindDoor.hp).toBe(2);
+
+    // --- 3. Open win_south: shot through opening hits, shot into sill blocks ---
+    doorSystem.toggleDoor('win_south');
+    for (let i = 0; i < 4; i++) doorSystem.update(0.1);
+    navGrid.syncDoors();
+
+    const directOpenWin = resolveOccludedHitscanShot(
+      { x: -4.0, y: 1.4, z: 0.4 },
+      { x: 0, y: 0, z: 1 },
+      35,
+      1,
+      occlusion,
+      targets
+    );
+    expect(directOpenWin.hitZombieId).toBe('z_win');
+    expect(directOpenWin.blockedByObstacle).toBe(false);
+
+    const assistOpenWin = resolveOccludedHitscanShot(
+      { x: -4.0, y: 1.4, z: 0.4 },
+      dirZOff,
+      35,
+      1,
+      occlusion,
+      targets,
+      { touchAimAssist: true }
+    );
+    expect(assistOpenWin.hitZombieId).toBe('z_win');
+    expect(assistOpenWin.blockedByObstacle).toBe(false);
+    expect(zombieBehindWindow.hp).toBe(2);
+
+    // Low shot hitting solid sill below open window (y = 0.45 < sillY = 1.0) MUST block
+    const sillShot = resolveOccludedHitscanShot(
+      { x: -4.0, y: 0.45, z: 0.4 },
+      { x: 0, y: 0, z: 1 },
+      35,
+      1,
+      occlusion,
+      targets
+    );
+    expect(sillShot.hitZombieId).toBeNull();
+    expect(sillShot.blockedByObstacle).toBe(true);
+    expect(zombieBehindWindow.hp).toBe(2);
+
+    // Solid wall still blocks even after opening door and window
+    expect(
+      resolveOccludedHitscanShot({ x: -1.2, y: 1.2, z: -4.2 }, { x: 1, y: 0, z: 0 }, 35, 1, occlusion, targets)
+        .hitZombieId
+    ).toBeNull();
+    expect(zombieBehindWall.hp).toBe(4);
+
+    wallMesh.geometry.dispose();
+    (wallMesh.material as THREE.Material).dispose();
+    doorSystem.dispose();
+  });
 });

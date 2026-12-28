@@ -10,6 +10,41 @@ export const TOUCH_TAP_MAX_DURATION_MS = 220;
 export const TOUCH_TAP_MAX_MOVE_PX = 18;
 export const TOUCH_DOUBLE_TAP_WINDOW_MS = 300;
 export const TOUCH_DOUBLE_TAP_MAX_DIST_PX = 48;
+export const TOUCH_LOOK_YAW_RAD_PER_SCREEN = 3.5;
+export const TOUCH_LOOK_PITCH_RATIO = 0.6;
+
+export interface TouchLookRadians {
+  /** Yaw rotation delta in radians (drag right turns right / negative yaw). */
+  yawDelta: number;
+  /** Pitch rotation delta in radians (drag down looks down / negative pitch). */
+  pitchDelta: number;
+}
+
+/**
+ * Converts touch drag deltas (px) into camera yaw/pitch radians scaled to the
+ * active viewport width so a full-width swipe yields >= PI rad at sensitivity 1.0.
+ */
+export function computeTouchLookRadians(
+  deltaX: number,
+  deltaY: number,
+  viewportWidth: number,
+  sensitivity = 1.0
+): TouchLookRadians {
+  if (
+    !Number.isFinite(deltaX) ||
+    !Number.isFinite(deltaY) ||
+    !Number.isFinite(sensitivity) ||
+    sensitivity <= 0
+  ) {
+    return { yawDelta: 0, pitchDelta: 0 };
+  }
+  const safeWidth = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 390;
+  const radPerPx = (TOUCH_LOOK_YAW_RAD_PER_SCREEN / safeWidth) * sensitivity;
+  return {
+    yawDelta: deltaX === 0 ? 0 : -deltaX * radPerPx,
+    pitchDelta: deltaY === 0 ? 0 : -deltaY * radPerPx * TOUCH_LOOK_PITCH_RATIO,
+  };
+}
 
 export function shouldTouchAutoSprint(
   magnitude: number,
