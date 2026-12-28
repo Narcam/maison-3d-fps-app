@@ -203,18 +203,94 @@ export function rayIntersectOrientedBox(
 }
 
 /**
- * Checks analytical hit distance against all closed doors and fixed glass panes.
+ * Checks analytical hit distance against all closed doors, fixed glass panes,
+ * and (when includeWindows is true) closed windows or open window sill/lintel.
  */
 function findDoorPlaneHit(
   origin: Vec3,
   dir: Vec3,
   maxDist: number,
-  doorSystem: CombatDoorQuery
-): number | null {
-  let closest: number | null = null;
+  doorSystem: CombatDoorQuery,
+  includeWindows = true
+): { distance: number; kind: 'door' | 'window' } | null {
+  let closest: { distance: number; kind: 'door' | 'window' } | null = null;
   const states = doorSystem.getDoorStates();
 
   for (const door of states) {
+    if (door.kind === 'window') {
+      if (!includeWindows) continue;
+      if (door.isBlocking) {
+        const hit = rayIntersectOrientedBox(
+          origin,
+          dir,
+          maxDist,
+          {
+            x: door.x,
+            y: door.y,
+            z: door.z,
+            w: door.w,
+            h: door.h,
+            d: door.d,
+            rotY: door.rotY,
+          },
+          0.02,
+          0.04
+        );
+        if (hit !== null && (closest === null || hit < closest.distance)) {
+          closest = { distance: hit, kind: 'window' };
+        }
+      } else {
+        // Open window: leave [sillY, openTopY] completely clear while still
+        // blocking rays that hit the solid sill below or lintel above.
+        const sillY = door.sillY ?? door.y + 0.05;
+        const openTopY = door.openTopY ?? door.y + door.h - 0.05;
+        const topY = door.y + door.h;
+        if (sillY > door.y + 0.01) {
+          const sillHit = rayIntersectOrientedBox(
+            origin,
+            dir,
+            maxDist,
+            {
+              x: door.x,
+              y: door.y,
+              z: door.z,
+              w: door.w,
+              h: sillY - door.y,
+              d: door.d,
+              rotY: door.rotY,
+            },
+            0.02,
+            0.04
+          );
+          if (sillHit !== null && (closest === null || sillHit < closest.distance)) {
+            closest = { distance: sillHit, kind: 'window' };
+          }
+        }
+        if (topY > openTopY + 0.01) {
+          const lintelHit = rayIntersectOrientedBox(
+            origin,
+            dir,
+            maxDist,
+            {
+              x: door.x,
+              y: openTopY,
+              z: door.z,
+              w: door.w,
+              h: topY - openTopY,
+              d: door.d,
+              rotY: door.rotY,
+            },
+            0.02,
+            0.04
+          );
+          if (lintelHit !== null && (closest === null || lintelHit < closest.distance)) {
+            closest = { distance: lintelHit, kind: 'window' };
+          }
+        }
+      }
+      continue;
+    }
+
     if (door.kind === 'sliding') {
       // Left half is always fixed glass (always blocks)
       const yawRad = ((door.rotY || 0) * Math.PI) / 180;
@@ -235,8 +311,8 @@ function findDoorPlaneHit(
         rotY: door.rotY,
       };
       const fixedHit = rayIntersectOrientedBox(origin, dir, maxDist, fixedBox, 0.02, 0.04);
-      if (fixedHit !== null && (closest === null || fixedHit < closest)) {
-        closest = fixedHit;
+      if (fixedHit !== null && (closest === null || fixedHit < closest.distance)) {
+        closest = { distance: fixedHit, kind: 'door' };
       }
 
       if (door.isBlocking) {
@@ -251,8 +327,8 @@ function findDoorPlaneHit(
           rotY: door.rotY,
         };
         const movingHit = rayIntersectOrientedBox(origin, dir, maxDist, movingBox, 0.02, 0.04);
-        if (movingHit !== null && (closest === null || movingHit < closest)) {
-          closest = movingHit;
+        if (movingHit !== null && (closest === null || movingHit < closest.distance)) {
+          closest = { distance: movingHit, kind: 'door' };
         }
       }
       continue;
@@ -275,8 +351,8 @@ function findDoorPlaneHit(
         0.02,
         0.04
       );
-      if (hit !== null && (closest === null || hit < closest)) {
-        closest = hit;
+      if (hit !== null && (closest === null || hit < closest.distance)) {
+        closest = { distance: hit, kind: 'door' };
       }
     }
   }
@@ -336,17 +412,17 @@ export function findNearestCombatObstacle(
 
   let best: RayHitResult | null = null;
 
-  // 1. Analytical closed door / fixed glass pane check (guaranteed even mid-frame)
-  const doorDist = findDoorPlaneHit(origin, dir, maxDistance, query.doorSystem);
-  if (doorDist !== null) {
+  // 1. Analytical closed door / fixed glass pane / window check (guaranteed even mid-frame)
+  const doorHit = findDoorPlaneHit(origin, dir, maxDistance, query.doorSystem, true);
+  if (doorHit !== null) {
     best = {
-      distance: doorDist,
+      distance: doorHit.distance,
       point: {
-        x: origin.x + dir.x * doorDist,
-        y: origin.y + dir.y * doorDist,
-        z: origin.z + dir.z * doorDist,
+        x: origin.x + dir.x * doorHit.distance,
+        y: origin.y + dir.y * doorHit.distance,
+        z: origin.z + dir.z * doorHit.distance,
       },
-      kind: 'door',
+      kind: doorHit.kind,
     };
   }
 
@@ -434,9 +510,9 @@ export function hasZombieVisualLineOfSight(
   const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
   const maxCheckDist = Math.max(0.02, dist - 0.04);
 
-  // 2. Analytical closed-door plane check
-  const doorHit = findDoorPlaneHit(zombieEye, dir, maxCheckDist, query.doorSystem);
-  if (doorHit !== null && doorHit < maxCheckDist) {
+  // 2. Analytical closed-door plane check (windows allow visual sight)
+  const doorHit = findDoorPlaneHit(zombieEye, dir, maxCheckDist, query.doorSystem, false);
+  if (doorHit !== null && doorHit.distance < maxCheckDist) {
     return false;
   }
 
@@ -561,7 +637,7 @@ export function classifyZombieSoundOcclusion(
   const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
   const maxCheckDist = Math.max(0.02, dist - 0.04);
 
-  // 1. NavGrid check for solid walls / partitions / windows (non-door cells)
+  // 1. NavGrid check for solid walls / partitions / closed windows
   const distXZ = Math.hypot(dx, dz);
   const steps = Math.max(2, Math.ceil(distXZ / 0.1));
   for (let i = 1; i < steps; i++) {
@@ -569,7 +645,7 @@ export function classifyZombieSoundOcclusion(
     const sx = zombiePos.x + dx * t;
     const sz = zombiePos.z + dz * t;
     const cell = query.navGrid.getCellAtWorld(sx, sz);
-    if (cell && cell.blocksSight && cell.doorId === null) {
+    if (cell && cell.blocksSight) {
       return 'blocked';
     }
   }
@@ -595,7 +671,6 @@ export function classifyZombieSoundOcclusion(
     const hits = reusableRaycaster.intersectObjects(query.obstacleRoots, true);
     for (const hit of hits) {
       if (isIgnoredMesh(hit.object)) continue;
-      if (typeof hit.object.userData['doorId'] === 'string') continue;
 
       const itemType = hit.object.userData['itemType'];
       if (typeof itemType === 'string') {
@@ -611,6 +686,8 @@ export function classifyZombieSoundOcclusion(
       } else if (isStructureWallObject(hit.object)) {
         return 'blocked';
       }
+
+      if (typeof hit.object.userData['doorId'] === 'string') continue;
     }
   }
 
@@ -618,7 +695,7 @@ export function classifyZombieSoundOcclusion(
   if (query.navGrid.isBlockedByClosedDoor(zombiePos.x, zombiePos.z, playerPos.x, playerPos.z)) {
     return 'muffled_door';
   }
-  if (findDoorPlaneHit(zombiePos, dir, maxCheckDist, query.doorSystem) !== null) {
+  if (findDoorPlaneHit(zombiePos, dir, maxCheckDist, query.doorSystem, false) !== null) {
     return 'muffled_door';
   }
 

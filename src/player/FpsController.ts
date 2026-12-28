@@ -9,12 +9,11 @@ import {
   PLAYER_EYE_HEIGHT,
   type PhysicsWorld,
 } from '../physics/PhysicsWorld.ts';
-import { shouldTouchAutoSprint } from '../input/touchControls.ts';
+import { computeTouchLookRadians, shouldTouchAutoSprint } from '../input/touchControls.ts';
 
 const MAX_DELTA_S = 0.05;
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
 const BASE_MOUSE_RAD_PER_PX = 0.0022;
-const BASE_TOUCH_RAD_PER_PX = 0.0045;
 const WALK_SPEED_MPS = 3.4;
 const SPRINT_SPEED_MPS = 5.6;
 const JUMP_VELOCITY_MPS = 6.2;
@@ -215,13 +214,20 @@ export class FpsController {
     if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
       return;
     }
-    const scale = BASE_TOUCH_RAD_PER_PX * this.sensitivity;
-    this.yaw -= deltaX * scale;
-    this.pitch = THREE.MathUtils.clamp(
-      this.pitch - deltaY * scale,
-      -MAX_PITCH_RAD,
-      MAX_PITCH_RAD
+    const viewportWidth =
+      this.domElement.clientWidth > 0
+        ? this.domElement.clientWidth
+        : typeof window !== 'undefined' && window.innerWidth > 0
+          ? window.innerWidth
+          : 390;
+    const { yawDelta, pitchDelta } = computeTouchLookRadians(
+      deltaX,
+      deltaY,
+      viewportWidth,
+      this.sensitivity
     );
+    this.yaw += yawDelta;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDelta, -MAX_PITCH_RAD, MAX_PITCH_RAD);
     this.applyCameraRotation();
   }
 

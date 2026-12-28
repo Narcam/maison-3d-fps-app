@@ -15,10 +15,13 @@ import {
   DEFAULT_JOYSTICK_MAX_RADIUS_PX,
   TOUCH_AUTO_SPRINT_THRESHOLD,
   TOUCH_DOUBLE_TAP_WINDOW_MS,
+  TOUCH_LOOK_PITCH_RATIO,
+  TOUCH_LOOK_YAW_RAD_PER_SCREEN,
   TOUCH_TAP_MAX_DURATION_MS,
   TOUCH_TAP_MAX_MOVE_PX,
   TouchControlState,
   computeJoystickVector,
+  computeTouchLookRadians,
   shouldTouchAutoSprint,
   type JoystickVector,
 } from './touchControls.ts';
@@ -379,5 +382,34 @@ describe('nativeShare', () => {
     });
     expect(errorStatus).toBe('fallback');
     expect(fallback2).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('computeTouchLookRadians (Lot M7)', () => {
+  it('rotates >= PI rad per full viewport width at sensitivity 1.0 in portrait and landscape', () => {
+    const portrait = computeTouchLookRadians(390, 0, 390, 1.0);
+    const landscape = computeTouchLookRadians(800, 0, 800, 1.0);
+
+    expect(Math.abs(portrait.yawDelta)).toBeGreaterThanOrEqual(Math.PI);
+    expect(Math.abs(portrait.yawDelta)).toBeCloseTo(TOUCH_LOOK_YAW_RAD_PER_SCREEN, 5);
+    expect(Math.abs(landscape.yawDelta)).toBeGreaterThanOrEqual(Math.PI);
+    expect(Math.abs(landscape.yawDelta)).toBeCloseTo(TOUCH_LOOK_YAW_RAD_PER_SCREEN, 5);
+    expect(portrait.yawDelta).toBeLessThan(0);
+    expect(portrait.pitchDelta).toBe(0);
+  });
+
+  it('scales proportionally with sensitivity and keeps softer vertical pitch ratio', () => {
+    const low = computeTouchLookRadians(200, 200, 400, 0.5);
+    const mid = computeTouchLookRadians(200, 200, 400, 1.0);
+    const high = computeTouchLookRadians(200, 200, 400, 2.0);
+
+    expect(low.yawDelta).toBeCloseTo(mid.yawDelta * 0.5, 5);
+    expect(high.yawDelta).toBeCloseTo(mid.yawDelta * 2.0, 5);
+    expect(mid.pitchDelta / mid.yawDelta).toBeCloseTo(TOUCH_LOOK_PITCH_RATIO, 5);
+    expect(TOUCH_LOOK_PITCH_RATIO).toBeGreaterThanOrEqual(0.55);
+    expect(TOUCH_LOOK_PITCH_RATIO).toBeLessThanOrEqual(0.65);
+
+    expect(computeTouchLookRadians(Number.NaN, 10, 390, 1.0)).toEqual({ yawDelta: 0, pitchDelta: 0 });
+    expect(computeTouchLookRadians(100, 0, 390, 0)).toEqual({ yawDelta: 0, pitchDelta: 0 });
   });
 });
